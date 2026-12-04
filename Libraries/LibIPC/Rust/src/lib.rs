@@ -15,12 +15,15 @@ extern crate self as libipc_rust;
 #[cfg(feature = "allocator")]
 extern crate ladybird_allocator;
 
-#[cfg(feature = "cpp_transport")]
+#[cfg(all(target_os = "tau", feature = "cpp_transport"))]
+compile_error!("The C++ transport requires a native Tau backend");
+
+#[cfg(all(feature = "cpp_transport", not(target_os = "tau")))]
 #[allow(unsafe_code)]
 #[path = "../../../RustDemangle.rs"]
 mod rust_demangle;
 
-#[cfg(feature = "cpp_transport")]
+#[cfg(all(feature = "cpp_transport", not(target_os = "tau")))]
 #[allow(unsafe_code)]
 #[path = "../../../RustPanic.rs"]
 mod rust_panic;
@@ -29,21 +32,23 @@ pub mod attachment;
 pub mod cpp_connection;
 #[cfg(all(target_os = "macos", feature = "cpp_transport"))]
 pub mod cpp_mach_bootstrap;
-#[cfg(feature = "cpp_transport")]
+#[cfg(all(feature = "cpp_transport", not(target_os = "tau")))]
 pub mod cpp_transport;
 #[cfg(windows)]
 mod handle_broker;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 mod poller;
+#[cfg(not(target_os = "tau"))]
 mod receive_queue;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 mod shared_memory;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 mod socket;
+#[cfg(not(target_os = "tau"))]
 pub mod transport;
 #[cfg(target_vendor = "apple")]
 mod transport_mach_port;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 mod transport_socket;
 #[cfg(windows)]
 pub mod transport_windows;
@@ -61,6 +66,7 @@ pub const MAX_MESSAGE_ATTACHMENT_COUNT: usize = 16000;
 /// The largest payload a socket frame or Mach descriptor can represent.
 pub const MAX_MESSAGE_PAYLOAD_SIZE: usize = u32::MAX as usize;
 
+#[cfg(not(target_os = "tau"))]
 fn validate_message_size(payload_size: usize, attachment_count: usize) -> std::io::Result<()> {
     if payload_size > MAX_MESSAGE_PAYLOAD_SIZE || attachment_count > MAX_MESSAGE_ATTACHMENT_COUNT {
         return Err(std::io::ErrorKind::InvalidInput.into());
@@ -79,7 +85,7 @@ pub use wire::{
     Misbehavior,
 };
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, not(target_os = "tau")))]
 mod tests {
     use super::*;
     use transport::Transport;

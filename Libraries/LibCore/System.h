@@ -47,10 +47,6 @@ struct addrinfo;
 struct sockaddr;
 #endif
 
-#if !defined(AK_OS_BSD_GENERIC) && !defined(AK_OS_ANDROID) && !defined(AK_OS_WINDOWS)
-#    include <shadow.h>
-#endif
-
 #ifdef AK_OS_FREEBSD
 #    include <sys/ucred.h>
 #endif

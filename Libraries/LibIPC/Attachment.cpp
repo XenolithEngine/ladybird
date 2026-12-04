@@ -7,6 +7,15 @@
 #include <LibCore/System.h>
 #include <LibIPC/Attachment.h>
 
+#if defined(AK_OS_TAU)
+#    include <libtau/caps.hpp>
+
+extern "C" void ipc_tau_drop_slot(u32 slot)
+{
+    tau::caps::drop(slot);
+}
+#endif
+
 namespace IPC {
 
 #if defined(AK_OS_WINDOWS)
@@ -115,6 +124,9 @@ ErrorOr<Attachment> Attachment::duplicate() const
 
 Attachment::Attachment(Attachment&& other)
     : m_fd(exchange(other.m_fd, -1))
+#    if defined(AK_OS_TAU)
+    , m_tau_slot(other.release_tau_slot())
+#    endif
 {
 }
 
@@ -124,6 +136,10 @@ Attachment& Attachment::operator=(Attachment&& other)
         if (m_fd != -1)
             (void)Core::System::close(m_fd);
         m_fd = exchange(other.m_fd, -1);
+#    if defined(AK_OS_TAU)
+        tau::caps::drop(m_tau_slot);
+        m_tau_slot = other.release_tau_slot();
+#    endif
     }
     return *this;
 }
@@ -132,6 +148,9 @@ Attachment::~Attachment()
 {
     if (m_fd != -1)
         (void)Core::System::close(m_fd);
+#    if defined(AK_OS_TAU)
+    tau::caps::drop(m_tau_slot);
+#    endif
 }
 
 Attachment Attachment::from_fd(int fd)
@@ -145,6 +164,20 @@ int Attachment::to_fd()
 {
     return exchange(m_fd, -1);
 }
+
+#    if defined(AK_OS_TAU)
+Attachment Attachment::from_tau_slot(u32 slot)
+{
+    Attachment attachment;
+    attachment.m_tau_slot = slot;
+    return attachment;
+}
+
+u32 Attachment::release_tau_slot()
+{
+    return exchange(m_tau_slot, 0);
+}
+#    endif
 
 #endif
 

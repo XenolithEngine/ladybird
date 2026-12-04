@@ -19,7 +19,7 @@ use crate::cpp_connection::RawAttachment;
 #[cfg(target_vendor = "apple")]
 use crate::mach::{MachPort, PortRight};
 use crate::receive_queue::PayloadBytes;
-#[cfg(all(not(windows), not(target_vendor = "apple")))]
+#[cfg(all(not(windows), not(any(target_vendor = "apple", target_os = "tau"))))]
 use crate::transport::SocketHandle;
 use crate::transport::{IncomingMessageObserver, MonotonicDeadline, OutgoingPayload, OwnedPayload, Transport};
 
@@ -29,6 +29,7 @@ pub struct RustTransport(Transport);
 /// The bytes of a received message, which C++ owns until `ipc_received_payload_destroy()`.
 pub struct ReceivedPayload(PayloadBytes);
 
+#[cfg(not(target_os = "tau"))]
 fn into_cpp_transport(transport: std::io::Result<Transport>) -> *mut RustTransport {
     match transport {
         Ok(transport) => Box::into_raw(Box::new(RustTransport(transport))),
@@ -78,7 +79,7 @@ pub unsafe extern "C" fn ipc_transport_create_from_mach_ports(
 /// # Safety
 ///
 /// The caller must hand over two descriptors, each open or negative, and what each raw attachment names.
-#[cfg(all(not(windows), not(target_vendor = "apple")))]
+#[cfg(all(not(windows), not(any(target_vendor = "apple", target_os = "tau"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ipc_transport_create_from_socket(
     socket: c_int,
@@ -102,6 +103,38 @@ pub unsafe extern "C" fn ipc_transport_create_from_socket(
         handle,
         Some(read_notification_pipe),
     ))
+}
+
+/// # Safety
+///
+/// Takes ownership of the Tau endpoint capability and the open pipe descriptor.
+#[cfg(target_os = "tau")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ipc_transport_create_tau(endpoint: u32, notify_fd: c_int) -> *mut RustTransport {
+    let endpoint = unsafe { crate::attachment::TauCapability::adopt(endpoint) };
+    let notify_pipe = unsafe { OwnedFd::from_raw_fd(notify_fd) };
+    Box::into_raw(Box::new(RustTransport(Transport::new(endpoint, notify_pipe))))
+}
+
+/// # Safety
+///
+/// The dispatcher transfers every attachment slot and must finish before the transport is destroyed.
+#[cfg(target_os = "tau")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ipc_transport_deliver_tau(
+    transport: &RustTransport,
+    bytes: ak::Span<'_, u8>,
+    attachments: ak::Span<'_, RawAttachment>,
+) {
+    transport.0.deliver(bytes.as_slice(), unsafe {
+        RawAttachment::take_all(attachments.as_slice())
+    });
+}
+
+#[cfg(target_os = "tau")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ipc_transport_tau_peer_closed(transport: &RustTransport) {
+    transport.0.peer_closed();
 }
 
 /// # Safety
@@ -325,7 +358,7 @@ pub extern "C" fn ipc_transport_release_mach_ports_for_transfer(
 /// # Safety
 ///
 /// `on_released` must take over the socket and what each raw attachment names.
-#[cfg(all(not(windows), not(target_vendor = "apple")))]
+#[cfg(all(not(windows), not(any(target_vendor = "apple", target_os = "tau"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ipc_transport_release_socket_for_transfer(
     transport: &RustTransport,

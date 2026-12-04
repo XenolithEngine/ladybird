@@ -18,16 +18,20 @@ use std::time::Duration;
 pub use crate::receive_queue::ReceivedMessage;
 #[cfg(target_vendor = "apple")]
 pub use crate::transport_mach_port::{MachPortPair, TransportMachPort};
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 pub use crate::transport_socket::{SocketHandle, TransportSocket};
+#[cfg(target_os = "tau")]
+pub use crate::transport_tau::TransportTau;
 #[cfg(windows)]
 pub use crate::transport_windows::{PipeHandle, TransportWindows};
 
 /// The transport of this platform.
 #[cfg(target_vendor = "apple")]
 pub type Transport = TransportMachPort;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 pub type Transport = TransportSocket;
+#[cfg(target_os = "tau")]
+pub type Transport = TransportTau;
 #[cfg(windows)]
 pub type Transport = TransportWindows;
 

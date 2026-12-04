@@ -69,6 +69,12 @@ public:
     void set_disconnects_when_peer_stops_reading(bool);
 #endif
 
+#if defined(AK_OS_TAU)
+    // Takes the peer endpoint. One service thread dispatches the receive endpoint until EOF.
+    static ErrorOr<NonnullOwnPtr<Transport>> adopt_tau(Attachment peer_endpoint);
+    void tau_peer_closed();
+#endif
+
     ~Transport();
 
     void set_up_read_hook(Function<void()>);
@@ -103,6 +109,9 @@ public:
         No,
         Yes,
     };
+#if defined(AK_OS_TAU)
+    ErrorOr<ShouldShutdown> receive_tau(u32 receive_endpoint, u32 reply_slot);
+#endif
     struct Message {
         AK_ALLOC_WITH_KMALLOC;
 

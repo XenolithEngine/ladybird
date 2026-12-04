@@ -23,6 +23,11 @@ Vector<Attachment> adopt_raw_attachments(ReadonlySpan<RawAttachment> raw_attachm
         attachments.append(Attachment::from_mach_port(Core::MachPort::adopt_right(static_cast<mach_port_t>(raw.value), right), disposition));
 #elif defined(AK_OS_WINDOWS)
         attachments.append(MUST(Attachment::adopt_native(static_cast<u64>(static_cast<i64>(raw.value)), raw.disposition)));
+#elif defined(AK_OS_TAU)
+        if (raw.disposition == RawAttachment::TauCapability)
+            attachments.append(Attachment::from_tau_slot(static_cast<u32>(raw.value)));
+        else
+            attachments.append(Attachment::from_fd(raw.value));
 #else
         attachments.append(Attachment::from_fd(raw.value));
 #endif
@@ -40,6 +45,11 @@ Vector<RawAttachment> release_raw_attachments(Vector<Attachment> attachments)
 #elif defined(AK_OS_WINDOWS)
         auto kind = to_underlying(attachment.kind());
         raw.append({ static_cast<int>(attachment.release_native()), kind });
+#elif defined(AK_OS_TAU)
+        if (attachment.tau_slot())
+            raw.append({ static_cast<int>(attachment.release_tau_slot()), RawAttachment::TauCapability });
+        else
+            raw.append({ attachment.to_fd(), 0 });
 #else
         raw.append({ attachment.to_fd(), 0 });
 #endif

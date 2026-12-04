@@ -55,6 +55,11 @@ public:
 #if !defined(AK_OS_MACOS) && !defined(AK_OS_IOS) && !defined(AK_OS_WINDOWS)
     int fd() const { return m_fd; }
 #endif
+#if defined(AK_OS_TAU)
+    static Attachment from_tau_slot(u32);
+    u32 tau_slot() const { return m_tau_slot; }
+    u32 release_tau_slot();
+#endif
 
 #if defined(AK_OS_MACOS) || defined(AK_OS_IOS)
     static Attachment from_mach_port(Core::MachPort, Core::MachPort::MessageRight);
@@ -71,6 +76,9 @@ private:
     Variant<Empty, Core::Handle, Core::SocketHandle> m_object;
 #else
     int m_fd { -1 };
+#    if defined(AK_OS_TAU)
+    u32 m_tau_slot { 0 };
+#    endif
 #endif
 };
 

@@ -91,6 +91,43 @@ ErrorOr<TransportHandle> Transport::release_for_transfer()
     };
 }
 
+#elif defined(AK_OS_TAU)
+
+ErrorOr<NonnullOwnPtr<Transport>> Transport::adopt_tau(Attachment peer_endpoint)
+{
+    if (!peer_endpoint.tau_slot())
+        return Error::from_errno(EBADF);
+    auto pipe = TRY(create_read_notification_pipe());
+    auto* transport = FFI::ipc_transport_create_tau(peer_endpoint.release_tau_slot(), release_into_descriptor(move(pipe.write_end)));
+    return adopt_own(*new Transport(transport, move(pipe.read_end)));
+}
+
+ErrorOr<Transport::Paired> Transport::create_paired()
+{
+    return Error::from_errno(ENOTSUP);
+}
+
+ErrorOr<NonnullOwnPtr<Transport>> Transport::from_socket(NonnullOwnPtr<Core::LocalSocket>)
+{
+    return Error::from_errno(ENOTSUP);
+}
+
+ErrorOr<NonnullOwnPtr<Transport>> Transport::adopt_socket(Core::SocketHandle, ByteBuffer, Vector<Attachment>)
+{
+    return Error::from_errno(ENOTSUP);
+}
+
+ErrorOr<NonnullOwnPtr<Transport>> Transport::adopt_fd(int fd, ByteBuffer, Vector<Attachment>)
+{
+    auto owned = Attachment::from_fd(fd);
+    return Error::from_errno(ENOTSUP);
+}
+
+ErrorOr<TransportHandle> Transport::release_for_transfer()
+{
+    return Error::from_errno(ENOTSUP);
+}
+
 #else
 
 ErrorOr<Transport::Paired> Transport::create_paired()
@@ -306,6 +343,9 @@ ErrorOr<void> Transport::post_message(MessageDataType bytes, Vector<Attachment>&
     // NB: Every descriptor goes to the Rust transport, which can't hold an invalid one.
     if (!all_of(attachments, [](auto const& attachment) { return attachment.is_valid(); }))
         return Error::from_errno(EBADF);
+#elif defined(AK_OS_TAU)
+    if (!all_of(attachments, [](auto const& attachment) { return attachment.tau_slot() != 0; }))
+        return Error::from_errno(ENOTSUP);
 #elif !defined(AK_OS_MACOS) && !defined(AK_OS_IOS)
     // NB: Every descriptor goes to the Rust transport, which can't hold an invalid one.
     if (!all_descriptors_are_valid(attachments))

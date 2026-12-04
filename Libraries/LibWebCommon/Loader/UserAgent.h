@@ -36,6 +36,8 @@ namespace Web {
 #    define OS_STRING "SerenityOS"
 #elif defined(AK_OS_ANDROID)
 #    define OS_STRING "Android 10"
+#elif defined(AK_OS_TAU)
+#    define OS_STRING "Tau"
 #elif defined(AK_OS_LINUX)
 #    define OS_STRING "Linux"
 #elif defined(AK_OS_MACOS)

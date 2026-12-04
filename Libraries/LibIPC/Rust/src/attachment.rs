@@ -42,13 +42,13 @@ impl Attachment {
     }
 }
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 #[derive(Debug)]
 pub struct Attachment {
     fd: OwnedFd,
 }
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 impl Attachment {
     pub fn from_fd(fd: OwnedFd) -> std::io::Result<Self> {
         Ok(Self { fd })
@@ -63,10 +63,65 @@ impl Attachment {
     }
 }
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
 impl From<OwnedFd> for Attachment {
     fn from(fd: OwnedFd) -> Self {
         Self { fd }
+    }
+}
+
+#[cfg(target_os = "tau")]
+#[derive(Debug)]
+pub enum Attachment {
+    Descriptor(OwnedFd),
+    Capability(TauCapability),
+}
+
+#[cfg(target_os = "tau")]
+impl Attachment {
+    pub fn from_fd(fd: OwnedFd) -> std::io::Result<Self> {
+        Ok(Self::Descriptor(fd))
+    }
+
+    pub fn into_fd(self) -> std::io::Result<OwnedFd> {
+        match self {
+            Self::Descriptor(fd) => Ok(fd),
+            Self::Capability(_) => Err(std::io::ErrorKind::InvalidInput.into()),
+        }
+    }
+}
+
+#[cfg(target_os = "tau")]
+#[derive(Debug)]
+pub struct TauCapability(u32);
+
+#[cfg(target_os = "tau")]
+#[allow(unsafe_code)]
+impl TauCapability {
+    /// The caller transfers ownership of a nonzero slot allocated by libtau.
+    pub unsafe fn adopt(slot: u32) -> Self {
+        assert_ne!(slot, 0);
+        Self(slot)
+    }
+
+    pub fn slot(&self) -> u32 {
+        self.0
+    }
+
+    pub fn release(self) -> u32 {
+        core::mem::ManuallyDrop::new(self).0
+    }
+}
+
+#[cfg(target_os = "tau")]
+#[allow(unsafe_code)]
+impl Drop for TauCapability {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn ipc_tau_drop_slot(slot: u32);
+        }
+        // SAFETY: adoption takes ownership of this slot, including its allocation.
+        unsafe { ipc_tau_drop_slot(self.0) };
     }
 }
 

@@ -15,6 +15,9 @@ set(SOURCES
 # The transport is the Rust one, which LibIPC's copy of the crate gives C++ an interface to.
 import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libipc_rust FEATURES allocator cpp_transport FFI_HEADER RustFFI.h)
 list(APPEND SOURCES Transport.cpp)
+if (CMAKE_SYSTEM_NAME STREQUAL "Tau")
+    list(APPEND SOURCES TransportTau.cpp)
+endif()
 
 if (APPLE)
     list(APPEND SOURCES AttachmentMachPort.cpp)

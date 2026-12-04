@@ -45,11 +45,20 @@ impl RawAttachment {
             };
             Attachment::from_mach_port(MachPort::adopt(self.value as u32, right), self.disposition)
         }
-        #[cfg(all(unix, not(target_vendor = "apple")))]
+        #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
         {
             use std::os::fd::FromRawFd;
             // SAFETY: The caller hands over the descriptor.
             Attachment::from(unsafe { std::os::fd::OwnedFd::from_raw_fd(self.value) })
+        }
+        #[cfg(target_os = "tau")]
+        {
+            use std::os::fd::FromRawFd;
+            if self.disposition == 1 {
+                Attachment::Capability(unsafe { crate::attachment::TauCapability::adopt(self.value as u32) })
+            } else {
+                Attachment::Descriptor(unsafe { std::os::fd::OwnedFd::from_raw_fd(self.value) })
+            }
         }
         #[cfg(windows)]
         {
@@ -85,7 +94,7 @@ impl RawAttachment {
                 disposition,
             }
         }
-        #[cfg(all(unix, not(target_vendor = "apple")))]
+        #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "tau"))))]
         {
             use std::os::fd::IntoRawFd;
             Self {
@@ -94,6 +103,20 @@ impl RawAttachment {
                     .expect("a Unix attachment is a descriptor")
                     .into_raw_fd(),
                 disposition: 0,
+            }
+        }
+        #[cfg(target_os = "tau")]
+        {
+            use std::os::fd::IntoRawFd;
+            match attachment {
+                Attachment::Descriptor(fd) => Self {
+                    value: fd.into_raw_fd(),
+                    disposition: 0,
+                },
+                Attachment::Capability(cap) => Self {
+                    value: cap.release() as c_int,
+                    disposition: 1,
+                },
             }
         }
         #[cfg(windows)]

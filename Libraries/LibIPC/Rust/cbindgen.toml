@@ -24,3 +24,4 @@ rename_types = "PascalCase"
 [defines]
 "target_vendor = apple" = "__APPLE__"
 "windows" = "_WIN32"
+"target_os = tau" = "__TAU__"

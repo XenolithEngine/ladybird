@@ -14,8 +14,12 @@
 
 namespace IPC {
 
-// A Mach port name and its disposition on Apple, a handle and its Attachment::Kind on Windows, and a descriptor elsewhere.
+// A Mach port name and its disposition on Apple, a handle and its Attachment::Kind on Windows, a capability slot on Tau when disposition is set, and a descriptor otherwise.
 struct RawAttachment {
+#if defined(AK_OS_TAU)
+    static constexpr u32 TauCapability = 1;
+#endif
+
     int value;
     u32 disposition;
 };

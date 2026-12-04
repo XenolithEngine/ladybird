@@ -1,0 +1,183 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/Array.h>
+#include <AK/ScopeGuard.h>
+#include <AK/StdLibExtras.h>
+#include <LibIPC/RustFFI.h>
+#include <LibIPC/Transport.h>
+#include <bit>
+#include <libtau/caps.hpp>
+#include <libtau/ipc.hpp>
+#include <libtau/module.hpp>
+#include <libtau/root.hpp>
+
+namespace IPC {
+
+namespace {
+
+enum Label : u32 {
+    Inline = 1,
+    OutOfLine,
+    Close,
+    Accepted,
+    Rejected,
+};
+
+constexpr size_t page_size = 4096;
+constexpr size_t maximum_payload = 1024 * 1024;
+constexpr size_t maximum_attachments = TAU_RECV_SLOTS - 1;
+
+size_t allocation_size(size_t size)
+{
+    size_t rounded = page_size;
+    while (rounded < size)
+        rounded *= 2;
+    return rounded;
+}
+
+int round_trip(u32 endpoint, tau::ipc::Msg& message)
+{
+    auto result = tau::ipc::call(endpoint, message);
+    if (result.status != TAU_OK)
+        return EPIPE;
+    if (result.notification || message.label != Accepted || message.length || message.caps)
+        return EPROTO;
+    return 0;
+}
+
+}
+
+extern "C" int ipc_tau_send(u32 endpoint, ReadonlyBytes bytes, ReadonlySpan<u32> attachments)
+{
+    if (bytes.is_empty() || bytes.size() > maximum_payload || attachments.size() > maximum_attachments)
+        return EMSGSIZE;
+
+    tau::ipc::Msg message { .label = Inline, .length = 1, .w = { bytes.size() } };
+    Array<u32, TAU_RECV_SLOTS> slots {};
+    auto payload_slot = Attachment {};
+    auto frame = Attachment {};
+    size_t slot_count = 0;
+    auto inline_capacity = (TAU_MSG_WORDS - 1 - (attachments.size() + 1) / 2) * sizeof(u64);
+    if (bytes.size() <= inline_capacity) {
+        memcpy(message.w + 1, bytes.data(), bytes.size());
+        message.length += ceil_div(bytes.size(), sizeof(u64));
+    } else {
+        message.label = OutOfLine;
+        size_t size = allocation_size(bytes.size());
+        i32 status;
+        frame = Attachment::from_tau_slot(tau::root::pageAlloc(std::countr_zero(size / page_size), status));
+        if (!frame.tau_slot())
+            return ENOMEM;
+        auto* mapping = tau::module::mapFrame(frame.tau_slot(), size);
+        if (!mapping)
+            return ENOMEM;
+        memcpy(mapping, bytes.data(), bytes.size());
+        memset(static_cast<u8*>(mapping) + bytes.size(), 0, size - bytes.size());
+        tau::module::unmapFree(mapping);
+        payload_slot = Attachment::from_tau_slot(tau::caps::copyOf(frame.tau_slot(), TAU_RIGHT_READ));
+        if (!payload_slot.tau_slot())
+            return ENOMEM;
+        slots[slot_count++] = payload_slot.tau_slot();
+    }
+    for (auto attachment : attachments)
+        slots[slot_count++] = attachment;
+    message.caps = slot_count;
+    for (size_t i = 0; i < slot_count; i += 2)
+        message.w[message.length++] = tau::ipc::packSlots(slots[i], i + 1 < slot_count ? slots[i + 1] : 0);
+
+    return round_trip(endpoint, message);
+}
+
+extern "C" void ipc_tau_send_close(u32 endpoint)
+{
+    tau::ipc::Msg message { .label = Close };
+    (void)round_trip(endpoint, message);
+}
+
+ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, u32 reply_slot)
+{
+    tau::ipc::Msg message;
+    auto received = tau::ipc::recv(receive_endpoint, reply_slot, message);
+    if (received.status != TAU_OK) {
+        tau_peer_closed();
+        return Error::from_string_literal("Transport: Tau receive failed");
+    }
+    if (received.notification)
+        return ShouldShutdown::No;
+
+    ScopeGuard drop_received = [] { tau::module::dropReceived(); };
+    auto reply = [&](Label label) {
+        return tau::ipc::reply(reply_slot, { .label = label });
+    };
+    if (message.label == Close && !message.length && !message.caps) {
+        tau_peer_closed();
+        (void)reply(Accepted);
+        return ShouldShutdown::Yes;
+    }
+
+    auto deliver = [&]() -> bool {
+        if (message.caps > TAU_RECV_SLOTS || message.length > TAU_MSG_WORDS
+            || message.length < 1 + (message.caps + 1) / 2)
+            return false;
+        auto size = message.w[0];
+        if (!size || size > maximum_payload)
+            return false;
+        Attachment frame;
+        void* mapping = nullptr;
+        ScopeGuard unmap = [&] {
+            if (mapping)
+                tau::module::unmapFree(mapping);
+        };
+        auto const* bytes = reinterpret_cast<u8 const*>(message.w + 1);
+        size_t first_attachment = 0;
+        if (message.label == OutOfLine) {
+            if (!message.caps || message.length != 1 + (message.caps + 1) / 2)
+                return false;
+            frame = Attachment::from_tau_slot(tau::module::takeReceived(tau::ipc::slotAt(message, 0)));
+            auto frame_size = allocation_size(size);
+            tau_cspace_identify_results identity {};
+            if (!frame.tau_slot()
+                || tau::sys::cspaceIdentify(tau::module::info().cspace, frame.tau_slot(), identity) != TAU_OK
+                || identity.info.type != TAU_OBJ_FRAME || identity.info.c
+                || identity.info.a != static_cast<u64>(std::countr_zero(frame_size))
+                || !(identity.info.rights & TAU_RIGHT_READ) || (identity.info.rights & TAU_RIGHT_WRITE))
+                return false;
+            mapping = tau::module::mapFrame(frame.tau_slot(), frame_size, 0, 0);
+            if (!mapping)
+                return false;
+            bytes = static_cast<u8 const*>(mapping);
+            first_attachment = 1;
+        } else if (message.label != Inline || message.length != 1 + ceil_div(size, sizeof(u64)) + (message.caps + 1) / 2) {
+            return false;
+        }
+
+        Vector<Attachment, maximum_attachments> attachments;
+        if (message.caps - first_attachment > maximum_attachments)
+            return false;
+        for (size_t i = first_attachment; i < message.caps; ++i) {
+            auto slot = tau::module::takeReceived(tau::ipc::slotAt(message, i));
+            if (!slot)
+                return false;
+            attachments.append(Attachment::from_tau_slot(slot));
+        }
+        Array<RawAttachment, maximum_attachments> raw {};
+        for (size_t i = 0; i < attachments.size(); ++i)
+            raw[i] = { static_cast<int>(attachments[i].release_tau_slot()), RawAttachment::TauCapability };
+        FFI::ipc_transport_deliver_tau(m_transport, { bytes, size }, { raw.data(), attachments.size() });
+        return true;
+    };
+    auto accepted = deliver();
+    (void)reply(accepted ? Accepted : Rejected);
+    return ShouldShutdown::No;
+}
+
+void Transport::tau_peer_closed()
+{
+    FFI::ipc_transport_tau_peer_closed(m_transport);
+}
+
+}

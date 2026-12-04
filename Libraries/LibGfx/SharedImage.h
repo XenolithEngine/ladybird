@@ -58,6 +58,7 @@ public:
     explicit SharedImage(ShareableBitmap);
     explicit SharedImage(LinuxDmaBufHandle&&);
     explicit SharedImage(WindowsD3DHandle&&);
+    ShareableBitmap const* shareable_bitmap() const { return m_data.get_pointer<ShareableBitmap>(); }
 #endif
 
 private:

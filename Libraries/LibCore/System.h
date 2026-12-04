@@ -21,13 +21,15 @@
 #if !defined(AK_OS_WINDOWS)
 #    include <netdb.h>
 #    include <poll.h>
-#    include <pwd.h>
-#    include <spawn.h>
 #    include <sys/ioctl.h>
-#    include <sys/resource.h>
 #    include <sys/socket.h>
 #    include <sys/time.h>
-#    include <sys/wait.h>
+#    if !defined(AK_OS_TAU)
+#        include <pwd.h>
+#        include <spawn.h>
+#        include <sys/resource.h>
+#        include <sys/wait.h>
+#    endif
 #    include <termios.h>
 #    include <utime.h>
 #else
@@ -75,6 +77,8 @@ ErrorOr<void> sigaction(int signal, struct sigaction const* action, struct sigac
 CORE_API ErrorOr<SIG_TYP> signal(int signal, SIG_TYP handler);
 #    elif defined(AK_OS_BSD_GENERIC)
 CORE_API ErrorOr<sig_t> signal(int signal, sig_t handler);
+#    elif defined(AK_OS_TAU)
+CORE_API ErrorOr<sighandler> signal(int signal, sighandler handler);
 #    else
 CORE_API ErrorOr<sighandler_t> signal(int signal, sighandler_t handler);
 #    endif
@@ -121,6 +125,8 @@ CORE_API ErrorOr<int> poll(Span<struct pollfd>, int timeout);
 // Use Core::Process::terminate() in portable code.
 CORE_API ErrorOr<void> kill(pid_t, int signal);
 CORE_API ErrorOr<void> chown(StringView pathname, uid_t uid, gid_t gid);
+CORE_API ErrorOr<void> fchown(int fd, uid_t, gid_t);
+#    if !defined(AK_OS_TAU)
 ErrorOr<pid_t> posix_spawn(StringView path, posix_spawn_file_actions_t const* file_actions, posix_spawnattr_t const* attr, char* const arguments[], char* const envp[]);
 ErrorOr<pid_t> posix_spawnp(StringView path, posix_spawn_file_actions_t* const file_actions, posix_spawnattr_t* const attr, char* const arguments[], char* const envp[]);
 
@@ -129,10 +135,9 @@ struct WaitPidResult {
     int status;
 };
 CORE_API ErrorOr<WaitPidResult> waitpid(pid_t waitee, int options = 0);
-CORE_API ErrorOr<void> fchown(int fd, uid_t, gid_t);
-
 ErrorOr<rlimit> get_resource_limits(int resource);
 CORE_API ErrorOr<void> set_resource_limits(int resource, rlim_t limit);
+#    endif
 
 #endif
 

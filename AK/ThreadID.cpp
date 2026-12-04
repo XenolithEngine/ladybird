@@ -22,6 +22,8 @@ static u64 query_current_thread_id()
 {
 #if defined(AK_OS_LINUX)
     return static_cast<u64>(gettid());
+#elif defined(AK_OS_TAU)
+    return static_cast<u64>(__sprt_gettid());
 #elif defined(AK_OS_WINDOWS)
     return GetCurrentThreadId();
 #elif defined(AK_OS_MACOS)

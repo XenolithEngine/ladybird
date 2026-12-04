@@ -91,6 +91,8 @@ ErrorOr<void> sigaction(int signal, struct sigaction const* action, struct sigac
 ErrorOr<SIG_TYP> signal(int signal, SIG_TYP handler)
 #elif defined(AK_OS_BSD_GENERIC)
 ErrorOr<sig_t> signal(int signal, sig_t handler)
+#elif defined(AK_OS_TAU)
+ErrorOr<sighandler> signal(int signal, sighandler handler)
 #else
 ErrorOr<sighandler_t> signal(int signal, sighandler_t handler)
 #endif
@@ -142,18 +144,6 @@ ErrorOr<struct stat> fstatat(int fd, StringView path, int flags)
     if (::fstatat(fd, path_string.characters(), &st, flags) < 0)
         return Error::from_syscall("fstat"sv, errno);
     return st;
-}
-
-ErrorOr<int> fcntl(int fd, int command, ...)
-{
-    va_list ap;
-    va_start(ap, command);
-    uintptr_t extra_arg = va_arg(ap, uintptr_t);
-    int rc = ::fcntl(fd, command, extra_arg);
-    va_end(ap);
-    if (rc < 0)
-        return Error::from_syscall("fcntl"sv, errno);
-    return rc;
 }
 
 ErrorOr<void*> mmap(void* address, size_t size, int protection, int flags, int fd, off_t offset, [[maybe_unused]] size_t alignment, [[maybe_unused]] StringView name)
@@ -345,13 +335,6 @@ ErrorOr<int> openat(int fd, StringView path, int options, mode_t mode)
     return rc;
 }
 
-ErrorOr<void> close(int fd)
-{
-    if (::close(fd) < 0)
-        return Error::from_syscall("close"sv, errno);
-    return {};
-}
-
 ErrorOr<void> ftruncate(int fd, off_t length)
 {
     if (::ftruncate(fd, length) < 0)
@@ -385,43 +368,11 @@ ErrorOr<struct stat> lstat(StringView path)
     return st;
 }
 
-ErrorOr<size_t> read(int fd, Bytes buffer)
-{
-    ssize_t rc;
-    do {
-        rc = ::read(fd, buffer.data(), buffer.size());
-    } while (rc < 0 && errno == EINTR);
-    if (rc < 0)
-        return Error::from_syscall("read"sv, errno);
-    return rc;
-}
-
-ErrorOr<size_t> write(int fd, ReadonlyBytes buffer)
-{
-    ssize_t rc;
-    do {
-        rc = ::write(fd, buffer.data(), buffer.size());
-    } while (rc < 0 && errno == EINTR);
-    if (rc < 0)
-        return Error::from_syscall("write"sv, errno);
-    return rc;
-}
-
 ErrorOr<void> kill(pid_t pid, int signal)
 {
     if (::kill(pid, signal) < 0)
         return Error::from_syscall("kill"sv, errno);
     return {};
-}
-
-ErrorOr<int> dup(int source_fd)
-{
-    // A plain dup() clears close-on-exec, so a process that another thread spawns in the meantime would inherit the
-    // duplicate. Descriptors that a child should have are passed with explicit file actions instead.
-    int fd = ::fcntl(source_fd, F_DUPFD_CLOEXEC, 0);
-    if (fd < 0)
-        return Error::from_syscall("dup"sv, errno);
-    return fd;
 }
 
 ErrorOr<int> dup2(int source_fd, int destination_fd)
@@ -505,6 +456,7 @@ ErrorOr<void> chown(StringView pathname, uid_t uid, gid_t gid)
     return {};
 }
 
+#if !defined(AK_OS_TAU)
 static ALWAYS_INLINE ErrorOr<pid_t> posix_spawn_wrapper(StringView path, posix_spawn_file_actions_t const* file_actions, posix_spawnattr_t const* attr, char* const arguments[], char* const envp[], StringView function_name, decltype(::posix_spawn) spawn_function)
 {
     pid_t child_pid;
@@ -522,6 +474,7 @@ ErrorOr<pid_t> posix_spawnp(StringView path, posix_spawn_file_actions_t* const f
 {
     return posix_spawn_wrapper(path, file_actions, attr, arguments, envp, "posix_spawnp"sv, ::posix_spawnp);
 }
+#endif
 
 ErrorOr<off_t> lseek(int fd, off_t offset, int whence)
 {
@@ -531,6 +484,7 @@ ErrorOr<off_t> lseek(int fd, off_t offset, int whence)
     return rc;
 }
 
+#if !defined(AK_OS_TAU)
 ErrorOr<WaitPidResult> waitpid(pid_t waitee, int options)
 {
     int wstatus;
@@ -539,6 +493,7 @@ ErrorOr<WaitPidResult> waitpid(pid_t waitee, int options)
         return Error::from_syscall("waitpid"sv, errno);
     return WaitPidResult { pid, wstatus };
 }
+#endif
 
 ErrorOr<bool> isatty(int fd)
 {
@@ -795,52 +750,6 @@ ErrorOr<Array<SocketHandle, 2>> socketpair(int domain, int type, int protocol)
     return Array<SocketHandle, 2> { SocketHandle::adopt(sv[0]), SocketHandle::adopt(sv[1]) };
 }
 
-static ErrorOr<Array<int, 2>> create_pipe(int flags)
-{
-    Array<int, 2> fds;
-
-#if defined(__unix__)
-    if (::pipe2(fds.data(), flags) < 0)
-        return Error::from_syscall("pipe2"sv, errno);
-#else
-#    if defined(AK_OS_MACOS) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
-    if (__builtin_available(macOS 27.0, *)) {
-        if (::pipe2(fds.data(), flags) < 0)
-            return Error::from_syscall("pipe2"sv, errno);
-        return fds;
-    }
-#    endif
-
-    if (::pipe(fds.data()) < 0)
-        return Error::from_syscall("pipe2"sv, errno);
-
-    // Ensure we don't leak the fds if any of the system calls below fail.
-    AK::ArmedScopeGuard close_fds { [&]() {
-        MUST(close(fds[0]));
-        MUST(close(fds[1]));
-    } };
-
-    if ((flags & O_CLOEXEC) != 0) {
-        TRY(fcntl(fds[0], F_SETFD, FD_CLOEXEC));
-        TRY(fcntl(fds[1], F_SETFD, FD_CLOEXEC));
-    }
-    if ((flags & O_NONBLOCK) != 0) {
-        TRY(fcntl(fds[0], F_SETFL, TRY(fcntl(fds[0], F_GETFL)) | O_NONBLOCK));
-        TRY(fcntl(fds[1], F_SETFL, TRY(fcntl(fds[1], F_GETFL)) | O_NONBLOCK));
-    }
-
-    close_fds.disarm();
-#endif
-
-    return fds;
-}
-
-ErrorOr<Array<Handle, 2>> pipe2(int flags, PipeReadEnd)
-{
-    auto fds = TRY(create_pipe(flags));
-    return Array<Handle, 2> { Handle::adopt(fds[0]), Handle::adopt(fds[1]) };
-}
-
 ErrorOr<void> access(StringView pathname, int mode, int flags)
 {
     ByteString path_string = pathname;
@@ -871,18 +780,6 @@ ErrorOr<ByteString> readlink(StringView pathname)
 
     return ByteString(data, rc);
 #endif
-}
-
-ErrorOr<int> poll(Span<struct pollfd> poll_fds, int timeout)
-{
-    for (auto& poll_fd : poll_fds)
-        poll_fd.revents = 0;
-
-    auto const rc = ::poll(poll_fds.data(), poll_fds.size(), timeout);
-    if (rc < 0)
-        return Error::from_syscall("poll"sv, errno);
-
-    return rc;
 }
 
 unsigned hardware_concurrency()
@@ -954,6 +851,7 @@ ErrorOr<ByteString> current_executable_path()
     return ByteString { path, strlen(path) };
 }
 
+#if !defined(AK_OS_TAU)
 ErrorOr<rlimit> get_resource_limits(int resource)
 {
     rlimit limits;
@@ -974,6 +872,7 @@ ErrorOr<void> set_resource_limits(int resource, rlim_t limit)
 
     return {};
 }
+#endif
 
 int getpid()
 {

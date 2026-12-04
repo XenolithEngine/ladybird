@@ -31,10 +31,16 @@
 
 namespace Core {
 
+#if defined(AK_OS_TAU)
+static constexpr int signal_count = _NSIG;
+#else
+static constexpr int signal_count = NSIG;
+#endif
+
 // Signals remain bound to the first event loop that registers a handler.
 static Atomic<int> s_signal_wake_pipe_write_fd { -1 };
 static Atomic<pid_t> s_signal_wake_pipe_pid { 0 };
-static Atomic<unsigned> s_pending_signal_counts[NSIG];
+static Atomic<unsigned> s_pending_signal_counts[signal_count];
 
 namespace {
 
@@ -436,7 +442,7 @@ void EventLoopManagerUnix::dispatch_signal(int signal_number)
 
 void EventLoopManagerUnix::dispatch_pending_signals()
 {
-    for (int signal_number = 1; signal_number < NSIG; ++signal_number) {
+    for (int signal_number = 1; signal_number < signal_count; ++signal_number) {
         auto pending_count = s_pending_signal_counts[signal_number].exchange(0, AK::MemoryOrder::memory_order_acq_rel);
         for (unsigned i = 0; i < pending_count; ++i)
             dispatch_signal(signal_number);
@@ -507,7 +513,7 @@ bool SignalHandlers::remove(int handler_id)
 
 void EventLoopManagerUnix::handle_signal(int signal_number)
 {
-    VERIFY(signal_number > 0 && signal_number < NSIG);
+    VERIFY(signal_number > 0 && signal_number < signal_count);
 
     auto saved_errno = errno;
 
@@ -532,7 +538,7 @@ void EventLoopManagerUnix::handle_signal(int signal_number)
 
 int EventLoopManagerUnix::register_signal(int signal_number, Function<void(int)> handler)
 {
-    VERIFY(signal_number > 0 && signal_number < NSIG);
+    VERIFY(signal_number > 0 && signal_number < signal_count);
 
     auto& thread_data = ThreadData::the();
     auto current_pid = getpid();

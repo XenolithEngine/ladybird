@@ -65,6 +65,7 @@ else()
         Process.cpp
         Socket.cpp
         System.cpp
+        SystemEventIO.cpp
         TCPServer.cpp
         UDPServer.cpp
     )

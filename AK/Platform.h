@@ -87,6 +87,10 @@
 #    define AK_OS_LINUX
 #endif
 
+#if defined(__TAU__)
+#    define AK_OS_TAU
+#endif
+
 #if defined(__APPLE__) && defined(__MACH__) && !defined(__IOS__)
 #    define AK_OS_MACOS
 #    define AK_OS_BSD_GENERIC

@@ -7,12 +7,17 @@
 //! What the transports of every platform share: what the owner of a transport gets to see of what arrives, the
 //! bookkeeping of the IO thread that every transport of a process shares, and what callers hand a transport to send.
 
+#[cfg(not(target_os = "tau"))]
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_os = "tau"))]
+use std::sync::atomic::AtomicU8;
+use std::sync::{Condvar, Mutex, MutexGuard};
+#[cfg(not(target_os = "tau"))]
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub use crate::receive_queue::ReceivedMessage;
@@ -103,8 +108,10 @@ impl OutgoingPayload<'_> {
     }
 }
 
+#[cfg(not(target_os = "tau"))]
 pub(crate) const IDLE_MEMORY_RELEASE_DELAY_IN_MILLISECONDS: u32 = 1000;
 
+#[cfg(not(target_os = "tau"))]
 pub(crate) fn release_unused_allocator_memory() {
     // NB: The messages the IO thread receives are freed by the threads that handle them, and the allocator keeps that
     //     memory until this thread allocates again or collects, which an idle process may never do. Unit tests
@@ -132,6 +139,7 @@ pub(crate) fn wait_for<'a, T>(
     (guard, result.timed_out())
 }
 
+#[cfg(not(target_os = "tau"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum IoThreadState {
@@ -140,8 +148,10 @@ pub(crate) enum IoThreadState {
     Stopped = 2,
 }
 
+#[cfg(not(target_os = "tau"))]
 pub(crate) struct AtomicIoThreadState(AtomicU8);
 
+#[cfg(not(target_os = "tau"))]
 impl AtomicIoThreadState {
     pub(crate) fn new() -> Self {
         Self(AtomicU8::new(IoThreadState::Running as u8))
@@ -183,6 +193,7 @@ pub(crate) struct Incoming<Barrier> {
     // NB: Set once this end's IO is over, which ends a wait for messages that can no longer come, even when the
     //     transport's end went to a new owner and the peer is not gone.
     pub(crate) local_io_is_over: bool,
+    #[cfg_attr(target_os = "tau", allow(dead_code))]
     pub(crate) barrier: Barrier,
     wait_until_readable_interrupted: bool,
     read_notification_pending: bool,
@@ -332,6 +343,7 @@ impl<Barrier> Inbox<Barrier> {
     }
 
     /// Waits for the next message, or returns `None` once the peer is gone and every message it sent was taken.
+    #[cfg(not(target_os = "tau"))]
     pub(crate) fn receive(&self) -> Option<ReceivedMessage> {
         let mut incoming = self.lock();
         loop {
@@ -385,6 +397,7 @@ impl<Barrier> Inbox<Barrier> {
         std::mem::replace(&mut *lock(&self.incoming_message_observer), observer)
     }
 
+    #[cfg(not(target_os = "tau"))]
     pub(crate) fn close_read_notification_pipe(&self) {
         let pipe = self.lock().read_notification_pipe.take();
         drop(pipe);
@@ -404,6 +417,7 @@ impl<Barrier> Inbox<Barrier> {
 
 /// Where a transport stands with the IO thread that every transport of the process shares. Both change only under the
 /// lock of that thread's attention list.
+#[cfg(not(target_os = "tau"))]
 #[derive(Default)]
 pub(crate) struct IoThreadMembership {
     needs_attention: AtomicBool,
@@ -417,17 +431,20 @@ impl IoThreadMembership {
     }
 }
 
+#[cfg(not(target_os = "tau"))]
 pub(crate) trait SharesIoThread {
     fn io_thread_membership(&self) -> &IoThreadMembership;
 }
 
 /// The transports that asked the shared IO thread to send their backlog, take note of a peer they found gone, or stop
 /// their IO, and how a transport's owner waits for its IO to be over.
+#[cfg(not(target_os = "tau"))]
 pub(crate) struct AttentionList<Transport> {
     transports: Mutex<Vec<Arc<Transport>>>,
     io_finished: Condvar,
 }
 
+#[cfg(not(target_os = "tau"))]
 impl<Transport: SharesIoThread> AttentionList<Transport> {
     pub(crate) fn new() -> Self {
         Self {
@@ -491,10 +508,12 @@ impl<Transport: SharesIoThread> AttentionList<Transport> {
     }
 }
 
+#[cfg(not(target_os = "tau"))]
 thread_local! {
     static IS_SHARED_IO_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
+#[cfg(not(target_os = "tau"))]
 pub(crate) fn is_shared_io_thread() -> bool {
     IS_SHARED_IO_THREAD.get()
 }
@@ -502,6 +521,7 @@ pub(crate) fn is_shared_io_thread() -> bool {
 /// Starts the IO thread that every transport of the process shares, the first time a transport is made. Nothing waits
 /// for the thread, which goes with the process. If it can't start, what `create` made goes with the last reference,
 /// and the next transport tries again.
+#[cfg(not(target_os = "tau"))]
 pub(crate) fn start_shared_io_thread<IoThread: Send + Sync + 'static>(
     io_thread: &'static OnceLock<Arc<IoThread>>,
     name: &str,

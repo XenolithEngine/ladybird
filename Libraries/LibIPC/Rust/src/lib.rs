@@ -65,7 +65,7 @@ pub const MAX_MESSAGE_ATTACHMENT_COUNT: usize = 16000;
 /// The largest payload a socket frame or Mach descriptor can represent.
 pub const MAX_MESSAGE_PAYLOAD_SIZE: usize = u32::MAX as usize;
 
-#[cfg(any(not(target_os = "tau"), feature = "cpp_transport"))]
+#[cfg(not(target_os = "tau"))]
 fn validate_message_size(payload_size: usize, attachment_count: usize) -> std::io::Result<()> {
     if payload_size > MAX_MESSAGE_PAYLOAD_SIZE || attachment_count > MAX_MESSAGE_ATTACHMENT_COUNT {
         return Err(std::io::ErrorKind::InvalidInput.into());

@@ -8,15 +8,18 @@
 #include <LibIPC/Attachment.h>
 
 #if defined(AK_OS_TAU)
+#    include <LibIPC/TauTransportCallbacks.h>
 #    include <libtau/caps.hpp>
+#endif
 
+namespace IPC {
+
+#if defined(AK_OS_TAU)
 extern "C" void ipc_tau_drop_slot(u32 slot)
 {
     tau::caps::drop(slot);
 }
 #endif
-
-namespace IPC {
 
 #if defined(AK_OS_WINDOWS)
 

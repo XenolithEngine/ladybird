@@ -8,6 +8,7 @@
 #include <AK/ScopeGuard.h>
 #include <AK/StdLibExtras.h>
 #include <LibIPC/RustFFI.h>
+#include <LibIPC/TauTransportCallbacks.h>
 #include <LibIPC/Transport.h>
 #include <bit>
 #include <libtau/caps.hpp>

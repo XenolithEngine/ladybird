@@ -32,7 +32,7 @@ int main(int argc, char** argv)
 
 #if defined(AK_OS_WINDOWS)
     windows_init();
-#else
+#elif !defined(AK_OS_TAU)
     // Raise the open file limit well above the platform default. Each decoded image is backed by its own shared-memory
     // file descriptor — so a document with thousands of images (or many open tabs) otherwise exhausts the descriptor
     // table, and aborts when the next descriptor is sent over IPC.

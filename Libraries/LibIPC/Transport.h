@@ -76,6 +76,9 @@ public:
     static ErrorOr<NonnullOwnPtr<Transport>> adopt_tau(Attachment peer_endpoint);
     static ErrorOr<NonnullOwnPtr<Transport>> adopt_paired_tau(Attachment receive_endpoint, Attachment peer_endpoint);
     static ErrorOr<NonnullOwnPtr<Transport>> open_managed_tau(StringView peer_name);
+    // The managed endpoint authenticates startup. IPC then uses the private pair.
+    static ErrorOr<NonnullOwnPtr<Transport>> connect_managed_tau(StringView peer_name, u64* peer_badge = nullptr, ReadonlyBytes startup = {});
+    static ErrorOr<NonnullOwnPtr<Transport>> accept_managed_tau(StringView controller_name, ByteBuffer* startup = nullptr);
     void tau_peer_closed();
 #endif
 

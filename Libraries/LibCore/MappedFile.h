@@ -14,6 +14,9 @@
 #include <LibCore/Export.h>
 #include <LibCore/Forward.h>
 #include <LibCore/Handle.h>
+#if defined(AK_OS_TAU)
+#    include <LibCore/AnonymousBuffer.h>
+#endif
 
 namespace Core {
 
@@ -24,6 +27,7 @@ class CORE_API MappedFile : public FixedMemoryStream {
 public:
     static ErrorOr<NonnullOwnPtr<MappedFile>> map(StringView path, Mode mode = Mode::ReadOnly);
 #if defined(AK_OS_TAU)
+    static ErrorOr<NonnullOwnPtr<MappedFile>> map_from_tau_region(u32 slot, size_t size);
     // Packages can load immutable assets from Tau VFS, which cannot map regular files yet.
     static ErrorOr<NonnullOwnPtr<MappedFile>> snapshot_resource(StringView path);
 #endif
@@ -42,6 +46,10 @@ public:
 private:
     explicit MappedFile(void* mapping, size_t mapping_size, void* data, size_t size, Mode);
 
+#if defined(AK_OS_TAU)
+    explicit MappedFile(AnonymousBuffer const&);
+    Optional<AnonymousBuffer> m_tau_region;
+#endif
     void* m_mapping { nullptr };
     size_t m_mapping_size { 0 };
     void* m_data { nullptr };

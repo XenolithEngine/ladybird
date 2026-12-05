@@ -34,7 +34,7 @@ OwnPtr<ResourceSubstitutionMap> g_resource_substitution_map;
 
 }
 
-#ifndef AK_OS_WINDOWS
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
 static void handle_signal(int signal)
 {
     VERIFY(signal == SIGINT || signal == SIGTERM);
@@ -44,7 +44,12 @@ static void handle_signal(int signal)
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
-#if !defined(AK_OS_WINDOWS)
+#if defined(AK_OS_TAU)
+    auto startup = TRY(IPC::take_over_managed_tau_startup("ladybird-hub"sv));
+    auto command_line = startup.argument_views("ladybird-net"sv);
+    arguments = { .argc = static_cast<int>(command_line.size()), .strings = command_line.span() };
+#endif
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     MUST(Core::System::signal(SIGPIPE, SIG_IGN));
 #endif
 
@@ -52,7 +57,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     Vector<ByteString> certificates;
     StringView mach_server_name;
+#if defined(AK_OS_TAU)
+    StringView http_disk_cache_mode = "disabled"sv;
+#else
     StringView http_disk_cache_mode;
+#endif
     StringView resource_map_path;
     StringView cache_path;
     bool wait_for_debugger = false;
@@ -106,7 +115,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
     // FIXME: Have another way to signal the event loop to gracefully quit on windows.
-#ifndef AK_OS_WINDOWS
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     Core::EventLoop::register_signal(SIGINT, handle_signal);
     Core::EventLoop::register_signal(SIGTERM, handle_signal);
 #endif
@@ -146,11 +155,15 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     RequestServer::ConnectionFromClient::ConnectionMap connections;
     RequestServer::ConnectionFromClient::RequestTransferLeaseMap request_transfer_leases;
 
+#if defined(AK_OS_TAU)
+    auto client = IPC::new_client_connection<RequestServer::ControlConnectionFromClient>(move(startup.transport), connections, request_transfer_leases, disk_cache);
+#else
     auto client = TRY(IPC::take_over_accepted_client_from_system_server<RequestServer::ControlConnectionFromClient>(
         mach_server_name,
         connections,
         request_transfer_leases,
         disk_cache));
+#endif
 
     if (stats_log)
         stats_log->start_sampling([&](JsonObject& values) {

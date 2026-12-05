@@ -38,6 +38,9 @@ public:
 
     // Gives the process its child ID and starts watching for its exit.
     ChildIdentity add_process(Process&&);
+#if defined(AK_OS_TAU)
+    ErrorOr<void> watch_managed_tau_service(StringView interface);
+#endif
     void for_each_process(Function<void(Process&)>);
     void for_each_process_statistics(Function<void(Process&, Core::Platform::ProcessInfo const&)>);
     Optional<Process> remove_process(u64 child_id);
@@ -70,6 +73,12 @@ public:
     Function<void(Process&, u64 memory_usage_in_bytes)> on_process_exceeded_memory_limit;
 
 private:
+#if defined(AK_OS_TAU)
+    void check_managed_tau_services();
+    u64 m_managed_tau_watch_bit { 0 };
+    HashTable<ByteString> m_watched_tau_services;
+    RefPtr<Core::Timer> m_managed_tau_timer;
+#endif
     void verify_event_loop() const;
     void check_web_content_memory_use();
 

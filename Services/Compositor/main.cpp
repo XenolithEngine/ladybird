@@ -34,12 +34,14 @@
 struct TauStartupConfig {
     StringView resource_root;
     StringView managed_peer;
+    bool private_control;
 };
 
 static ErrorOr<TauStartupConfig> tau_startup_config()
 {
     constexpr auto resource_header = "ladybird-compositor-v1\n"sv;
     constexpr auto managed_header = "ladybird-compositor-v2\n"sv;
+    constexpr auto private_header = "ladybird-compositor-v3\n"sv;
     auto const& info = tau::module::info();
     if (info.version < 5 || !info.data_count)
         return Error::from_string_literal("Compositor resource configuration is missing");
@@ -47,12 +49,13 @@ static ErrorOr<TauStartupConfig> tau_startup_config()
     if (!data.va || data.size > 4096)
         return Error::from_string_literal("Invalid Compositor resource configuration");
     StringView config { reinterpret_cast<char const*>(data.va), static_cast<size_t>(data.size) };
-    auto header = config.starts_with(managed_header) ? managed_header : resource_header;
+    bool private_control = config.starts_with(private_header);
+    auto header = private_control ? private_header : (config.starts_with(managed_header) ? managed_header : resource_header);
     if (!config.starts_with(header) || !config.ends_with('\n') || config.length() <= header.length())
         return Error::from_string_literal("Invalid Compositor resource configuration");
     auto root = config.substring_view(header.length(), config.length() - header.length() - 1);
     StringView peer;
-    if (header == managed_header) {
+    if (header != resource_header) {
         auto separator = root.find('\n');
         if (!separator.has_value())
             return Error::from_string_literal("Missing Compositor managed peer");
@@ -64,7 +67,7 @@ static ErrorOr<TauStartupConfig> tau_startup_config()
     if (!LexicalPath::is_absolute_path(root) || root == "/"sv || root.contains('\0') || root.contains('\n')
         || LexicalPath::canonicalized_path(root.to_byte_string()) != root)
         return Error::from_string_literal("Invalid Compositor resource root");
-    return TauStartupConfig { root, peer };
+    return TauStartupConfig { root, peer, private_control };
 }
 #endif
 
@@ -78,7 +81,19 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     StringView mach_server_name;
     StringView cache_path;
+#if defined(AK_OS_TAU)
+    auto config = TRY(tau_startup_config());
+    StringView resource_root = config.resource_root;
+    Optional<IPC::ManagedTauStartup> startup;
+    Vector<StringView> command_line;
+    if (config.private_control) {
+        startup = TRY(IPC::take_over_managed_tau_startup(config.managed_peer));
+        command_line = startup->argument_views("ladybird-gpu"sv);
+        arguments = { .argc = static_cast<int>(command_line.size()), .strings = command_line.span() };
+    }
+#else
     StringView resource_root;
+#endif
     bool wait_for_debugger = false;
     bool enable_test_mode = false;
     StringView platform_features;
@@ -107,17 +122,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-gpu"sv));
 
 #if defined(AK_OS_TAU)
-    StringView managed_peer;
-#endif
-    if (resource_root.is_empty()) {
-#if defined(AK_OS_TAU)
-        auto config = TRY(tau_startup_config());
-        resource_root = config.resource_root;
-        managed_peer = config.managed_peer;
+    if (resource_root != config.resource_root)
+        return Error::from_string_literal("Compositor resources must match the signed configuration");
 #else
+    if (resource_root.is_empty())
         return Error::from_string_literal("--resource-root is required");
 #endif
-    }
 
     PlatformFeatures::ProcessFeatures::initialize_for_current_process(TRY(PlatformFeatures::ProcessFeatures::from_string(PlatformFeatures::FeatureProcess::Compositor, platform_features)));
     auto const& features = PlatformFeatures::ProcessFeatures::the();
@@ -203,13 +213,14 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto transport = TRY(
 #if defined(AK_OS_TAU)
-        !managed_peer.is_empty() ? IPC::Transport::open_managed_tau(managed_peer) :
+        startup.has_value() ? ErrorOr<NonnullOwnPtr<IPC::Transport>> { move(startup->transport) } :
+        !config.managed_peer.is_empty() ? IPC::Transport::open_managed_tau(config.managed_peer) :
 #endif
                                  IPC::take_over_startup_transport(mach_server_name));
     auto client = IPC::new_client_connection<Compositor::ConnectionFromClient>(
         move(transport), move(skia_backend_context), enable_test_mode);
 #if defined(AK_OS_TAU)
-    if (!managed_peer.is_empty()) {
+    if (!config.managed_peer.is_empty() && !config.private_control) {
         // The receiver and connection live until the module exits.
         std::thread([&transport = client->transport()] {
             auto const& info = tau::module::info();
@@ -231,7 +242,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto status = event_loop.exec();
 #if defined(AK_OS_TAU)
-    if (!managed_peer.is_empty())
+    if (!config.managed_peer.is_empty())
         Core::Process::terminate_immediately(status);
 #endif
     return status;

@@ -22,6 +22,7 @@ mod rust_panic;
 #[cfg(feature = "capi")]
 pub mod capi;
 pub mod runtime;
+#[cfg(not(target_os = "tau"))]
 pub mod wasi;
 
 // The module format is a crate of its own, which the JIT depends on too.

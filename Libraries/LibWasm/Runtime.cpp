@@ -359,6 +359,7 @@ Value Store::global_get(Entity global)
     return from_ffi(FFI::wasm_store_global_get(m_store, to_ffi(global)));
 }
 
+#if !defined(AK_OS_TAU)
 static Vector<FFI::WasmStringView> string_views(ReadonlySpan<ByteString> strings)
 {
     Vector<FFI::WasmStringView> views;
@@ -408,5 +409,6 @@ Optional<i32> Wasi::exit_code() const
         return {};
     return code;
 }
+#endif
 
 }

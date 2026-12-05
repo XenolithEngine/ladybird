@@ -62,7 +62,7 @@ pub struct Options {
     pub threads: u32,
 }
 
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 impl Options {
     fn compile_options(self) -> libwasm_jit::Options {
         libwasm_jit::Options {
@@ -427,7 +427,7 @@ pub unsafe fn redirect_fault(_context: *mut libc::c_void) -> bool {
 }
 
 /// Appends a line for code at `address` to the process's perf map.
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 fn write_perf_map_entry(address: u64, size: usize, name: &str) {
     let _ = ak::perf_map::write_perf_map_entry(address as usize, size, name);
 }
@@ -453,11 +453,11 @@ pub struct CallShape {
     /// The slots of the parameters' home area, after which the result area pointer is, and where the result area
     /// starts.
     parameter_slots: usize,
-    #[cfg_attr(not(wasm_interpreter), allow(dead_code))]
+    #[cfg_attr(any(not(wasm_interpreter), target_os = "tau"), allow(dead_code))]
     result_area_slot: usize,
     /// The slots of the outgoing area: the home slots, and the result area pointer and the result area if there is
     /// one.
-    #[cfg_attr(not(wasm_interpreter), allow(dead_code))]
+    #[cfg_attr(any(not(wasm_interpreter), target_os = "tau"), allow(dead_code))]
     image_slots: usize,
     has_result_area: bool,
 }
@@ -668,7 +668,7 @@ unsafe fn call_from_native(context: *mut ExecutionContext) -> u64 {
     }
 }
 
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 mod native {
     use super::{CODE_RANGES, CallShape, shapes, slot_bits};
     use crate::abi::{ExecutionContext, FUNCTION_KIND_COMPILED, FunctionHeader, OPCODE_TRAP_FROM_NATIVE};
@@ -1891,7 +1891,7 @@ mod native {
 
 // NB: The interface of the native module, for targets without a code generator, where the JIT is off and most of it
 //     goes unused.
-#[cfg(not(wasm_interpreter))]
+#[cfg(any(not(wasm_interpreter), target_os = "tau"))]
 #[allow(dead_code)]
 mod native {
     use crate::abi::ExecutionContext;

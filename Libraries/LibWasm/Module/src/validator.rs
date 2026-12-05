@@ -721,8 +721,11 @@ impl FunctionValidator<'_> {
         self.checked_access = None;
         // The plain handlers only decode `align offset` with a one-byte alignment, for memory 0 as a memory32 (see
         // rule 1 in quickening.rs). Every other encoding, even of the same access, becomes a checked access.
-        let is_plain =
-            memory_bytes.is_none() && alignment_end - alignment_start == 1 && address_type == AddressType::I32;
+        // Tau has no recoverable user page-fault handler. Use the checked interpreter opcodes there.
+        let is_plain = !cfg!(target_os = "tau")
+            && memory_bytes.is_none()
+            && alignment_end - alignment_start == 1
+            && address_type == AddressType::I32;
         if !is_plain {
             if is_core_access {
                 self.rewrites.push(crate::quickening::checked_access(

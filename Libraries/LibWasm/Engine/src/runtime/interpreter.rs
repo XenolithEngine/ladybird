@@ -29,9 +29,13 @@ unsafe extern "sysv64" {
     fn wasm_interpreter(ip: *const u8, argument: u64);
 }
 
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 unsafe extern "C" {
     static wasm_interpreter_end: u8;
+}
+
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
+unsafe extern "C" {
     static wasm_interpreter_dispatch_table: [usize; 256];
 }
 
@@ -52,7 +56,7 @@ pub unsafe fn enter(record: &mut EntryRecord) {
     }
 }
 
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 fn interpreter_code_range() -> (usize, usize) {
     (
         wasm_interpreter as *const () as usize,
@@ -61,12 +65,12 @@ fn interpreter_code_range() -> (usize, usize) {
 }
 
 /// The handler of a primary opcode.
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 pub fn dispatch_table_entry(opcode: u8) -> usize {
     unsafe { wasm_interpreter_dispatch_table[usize::from(opcode)] }
 }
 
-#[cfg(wasm_interpreter)]
+#[cfg(all(wasm_interpreter, not(target_os = "tau")))]
 fn memory_fault_handler() -> usize {
     dispatch_table_entry(crate::abi::OPCODE_MEMORY_FAULT)
 }
@@ -155,7 +159,7 @@ pub fn stack_limit(reserve: usize) -> u64 {
     (current.saturating_sub(1024 * 1024) + reserve) as u64
 }
 
-#[cfg(all(wasm_interpreter, unix))]
+#[cfg(all(wasm_interpreter, unix, not(target_os = "tau")))]
 mod fault {
     use super::{interpreter_code_range, memory_fault_handler};
     use crate::runtime::memory::is_in_any_reservation;
@@ -323,6 +327,6 @@ mod fault {
 }
 
 pub fn install_fault_handler() {
-    #[cfg(wasm_interpreter)]
+    #[cfg(all(wasm_interpreter, not(target_os = "tau")))]
     fault::install();
 }

@@ -114,7 +114,9 @@
 
 #if !defined(AK_OS_WINDOWS)
 #    include <signal.h>
-#    include <sys/wait.h>
+#    if !defined(AK_OS_TAU)
+#        include <sys/wait.h>
+#    endif
 #endif
 
 #if defined(AK_OS_WINDOWS)
@@ -254,7 +256,7 @@ Application::~Application()
         m_compositor_presentation_client->on_death = nullptr;
 
     if (m_cpu_profiler_process.has_value()) {
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
         for (auto handler : m_cpu_profiler_signal_handlers)
             Core::EventLoop::unregister_signal(handler);
         auto wait_result = Core::System::waitpid(m_cpu_profiler_process->pid(), WNOHANG);
@@ -683,11 +685,20 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     };
 
     create_platform_options(m_browser_options, m_request_server_options, m_web_content_options);
+#if defined(AK_OS_TAU)
+    if (profile_name.has_value() || profile_path.has_value())
+        return Error::from_string_literal("Persistent browser profiles require file locking on Tau");
+    temporary_profile = true;
+#endif
     TRY(create_profile(profile_name, profile_path, temporary_profile));
 
     // Browsers launched by WebDriver are driven directly and must never join an existing browser process. A browser
     // that logs process statistics must not join one either, since that browser would not sample them.
+#if defined(AK_OS_TAU)
+    bool coordinate_browser_process = false;
+#else
     bool coordinate_browser_process = !headless_mode.has_value() && !webdriver_browser_endpoint.has_value() && !m_stats_log && should_coordinate_browser_process();
+#endif
 
     // Synchronous IPC used to forward URLs to an existing browser process requires an event loop.
     if (coordinate_browser_process)
@@ -2039,7 +2050,7 @@ ErrorOr<void> Application::launch_services()
 
     m_file_downloader.adopt_download_store({}, *m_download_store);
 
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     // A run stopped by SIGINT or SIGTERM ends like a quit, rather than like a crash: It saves the session, leaves its
     // windows for the next launch to recover, and records a clean exit.
     if (m_persists_sessions) {
@@ -2727,7 +2738,7 @@ Optional<Process&> Application::find_process(pid_t pid)
 
 static bool exited_on_its_own_without_error(int exit_status)
 {
-#if defined(AK_OS_WINDOWS)
+#if defined(AK_OS_WINDOWS) || defined(AK_OS_TAU)
     return exit_status == 0;
 #else
     return WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0;

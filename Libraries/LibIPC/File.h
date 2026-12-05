@@ -12,7 +12,7 @@
 #include <LibCore/Forward.h>
 #include <LibCore/Handle.h>
 
-#if defined(AK_OS_WINDOWS)
+#if defined(AK_OS_WINDOWS) || defined(AK_OS_TAU)
 #    include <LibIPC/Attachment.h>
 #endif
 
@@ -44,6 +44,12 @@ public:
     [[nodiscard]] Core::Handle take_handle() const;
     [[nodiscard]] Core::SocketHandle take_socket() const;
 
+#if defined(AK_OS_TAU)
+    static ErrorOr<File> adopt_read_only_tau_region(Attachment, size_t);
+    size_t tau_region_size() const { return m_tau_region_size; }
+    [[nodiscard]] Attachment take_tau_region() const { return move(m_tau_region); }
+#endif
+
 #if defined(AK_OS_WINDOWS)
     static File adopt_attachment(Attachment);
     [[nodiscard]] Attachment take_attachment() const;
@@ -58,6 +64,10 @@ private:
     explicit File(int fd);
 
     mutable int m_fd { -1 };
+#    if defined(AK_OS_TAU)
+    mutable Attachment m_tau_region;
+    size_t m_tau_region_size { 0 };
+#    endif
 #endif
 };
 

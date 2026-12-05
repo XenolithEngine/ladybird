@@ -1020,8 +1020,10 @@ pub unsafe extern "C" fn wasm_store_global_get(store: *mut WasmStore, global: *m
 // WASI.
 
 /// The state of a WASI command, whose functions a store gets with `wasm_wasi_allocate_function()`.
+#[cfg(not(target_os = "tau"))]
 pub struct WasmWasi(Rc<crate::wasi::Wasi>);
 
+#[cfg(not(target_os = "tau"))]
 fn strings_of(strings: *const WasmStringView, count: usize) -> Vec<String> {
     if count == 0 {
         return Vec::new();
@@ -1040,6 +1042,7 @@ fn strings_of(strings: *const WasmStringView, count: usize) -> Vec<String> {
 /// # Safety
 ///
 /// Each array must hold its count of strings.
+#[cfg(not(target_os = "tau"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_wasi_create(
     arguments: *const WasmStringView,
@@ -1066,6 +1069,7 @@ pub unsafe extern "C" fn wasm_wasi_create(
 /// # Safety
 ///
 /// `wasi` must come from `wasm_wasi_create()`. The functions made from it keep what they need.
+#[cfg(not(target_os = "tau"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_wasi_destroy(wasi: *mut WasmWasi) {
     unsafe { drop(Box::from_raw(wasi)) };
@@ -1077,6 +1081,7 @@ pub unsafe extern "C" fn wasm_wasi_destroy(wasi: *mut WasmWasi) {
 /// # Safety
 ///
 /// `store` and `wasi` must be live, `name` must hold `length` bytes, and `function` must be writable.
+#[cfg(not(target_os = "tau"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_wasi_allocate_function(
     store: *mut WasmStore,
@@ -1101,6 +1106,7 @@ pub unsafe extern "C" fn wasm_wasi_allocate_function(
 /// # Safety
 ///
 /// `wasi` must be live, and `memory` a memory's cell.
+#[cfg(not(target_os = "tau"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_wasi_set_memory(wasi: *mut WasmWasi, memory: *mut c_void) {
     unsafe { &(*wasi).0 }.set_memory(entity(memory));
@@ -1111,6 +1117,7 @@ pub unsafe extern "C" fn wasm_wasi_set_memory(wasi: *mut WasmWasi, memory: *mut 
 /// # Safety
 ///
 /// `wasi` must be live, and `code` writable.
+#[cfg(not(target_os = "tau"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_wasi_exit_code(wasi: *mut WasmWasi, code: *mut i32) -> bool {
     let Some(exit_code) = unsafe { &(*wasi).0 }.exit_code() else {

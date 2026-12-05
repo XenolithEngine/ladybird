@@ -25,7 +25,9 @@
 #else
 #    include <fcntl.h>
 #    include <signal.h>
-#    include <sys/wait.h>
+#    if !defined(AK_OS_TAU)
+#        include <sys/wait.h>
+#    endif
 #    include <unistd.h>
 #endif
 
@@ -223,6 +225,17 @@ static StringView signal_name(int signal)
     }
 }
 
+#if defined(AK_OS_TAU)
+static bool is_crash(int status)
+{
+    return status != 0;
+}
+
+static void append_termination(StringBuilder& builder, int status)
+{
+    builder.appendff("Exit status: {}\n", status);
+}
+#else
 // A process that was interrupted, asked to stop or killed did not crash.
 static bool is_crash(int wait_status)
 {
@@ -238,6 +251,8 @@ static void append_termination(StringBuilder& builder, int wait_status)
     else if (WIFEXITED(wait_status))
         builder.appendff("Exit code: {}\n", WEXITSTATUS(wait_status));
 }
+
+#endif
 
 static void append_captured_reason(StringBuilder& builder, ReportHeader const& header)
 {

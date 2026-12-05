@@ -31,6 +31,10 @@
 #include <LibWebView/FontService.h>
 #include <LibWebView/FontServiceHost.h>
 #include <LibWebView/HelperProcess.h>
+
+#if defined(AK_OS_TAU)
+#    include <LibIPC/StartupTransport.h>
+#endif
 #include <LibWebView/ImageDecoderControlClient.h>
 #include <LibWebView/RecentLossCounter.h>
 #include <LibWebView/RequestServerManager.h>
@@ -344,6 +348,40 @@ static ErrorOr<NonnullRefPtr<ClientType>> launch_server_process(
     IsPrivate is_private,
     ClientArguments&&... client_arguments)
 {
+#if defined(AK_OS_TAU)
+    (void)sandbox_policy;
+    auto process_type = process_type_from_name(server_name).value();
+    StringView interface;
+    switch (process_type) {
+    case ProcessType::Compositor:
+        interface = "tau.lb_compositor@1"sv;
+        break;
+    case ProcessType::WebContent:
+        interface = "tau.lb_render@1"sv;
+        break;
+    case ProcessType::RequestServer:
+        interface = "tau.lb_net@1"sv;
+        break;
+    default:
+        return Error::from_errno(ENOTSUP);
+    }
+    auto& manager = Application::process_manager();
+    // Process indices are stable across Tau instances. Wait for the old instance to be reaped.
+    bool already_managed = false;
+    manager.for_each_process([&](auto& process) {
+        already_managed |= process.type() == process_type;
+    });
+    if (already_managed)
+        return Error::from_errno(EBUSY);
+    TRY(manager.watch_managed_tau_service(interface));
+    pid_t pid = 0;
+    u32 instance = 0;
+    auto transport = TRY(IPC::start_managed_tau_service(server_name, interface, arguments, pid, instance));
+    auto client = adopt_ref(*new ClientType { move(transport), forward<ClientArguments>(client_arguments)... });
+    auto process = Process::for_managed_tau(process_type, client, pid, instance);
+    process.set_is_private(is_private);
+    auto identity = manager.add_process(move(process));
+#else
     RefPtr<ClientType> client;
     auto identity = TRY(launch_helper_process(server_name, move(arguments), sandbox_policy, is_private, [&](Core::ProcessSpawnOptions const& options, bool capture_output) -> ErrorOr<WebView::Process> {
         auto [process, new_client] = TRY(WebView::Process::spawn<ClientType>(WebView::process_type_from_name(server_name).value(), options, capture_output, forward<ClientArguments>(client_arguments)...));
@@ -351,9 +389,14 @@ static ErrorOr<NonnullRefPtr<ClientType>> launch_server_process(
         return move(process);
     }));
 
+#endif
     if constexpr (requires { client->set_child_identity(ChildIdentity {}); })
         client->set_child_identity(identity);
+#if defined(AK_OS_TAU)
+    return client;
+#else
     return client.release_nonnull();
+#endif
 }
 
 // Launches a server that works for the given process, so that the server is listed with it, or with the site if it has one.
@@ -692,6 +735,10 @@ ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_pro
 
     auto sandbox_policy = RequestServer::sandbox_policy(request_server_options.certificates, substituted_files, disk_cache_directory.map([](auto const& directory) -> StringView { return directory; }));
 
+#if defined(AK_OS_TAU)
+    RefPtr<Requests::RequestControlClient> client = TRY(launch_server_process<Requests::RequestControlClient>(
+        "ladybird-net"sv, move(arguments), sandbox_policy, is_private));
+#else
     RefPtr<Requests::RequestControlClient> client;
     TRY(launch_helper_process("ladybird-net"sv, move(arguments), sandbox_policy, is_private, [&](Core::ProcessSpawnOptions const& options, bool capture_output) -> ErrorOr<Process> {
         auto [process, new_client] = TRY(Process::spawn<Requests::RequestControlClient>(ProcessType::RequestServer, options, capture_output));
@@ -700,6 +747,8 @@ ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_pro
         client = move(new_client);
         return move(process);
     }));
+
+#endif
 
     if (site.has_value())
         client->async_set_top_level_site(*site);

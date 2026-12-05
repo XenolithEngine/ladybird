@@ -49,7 +49,7 @@ ByteString mach_server_name_for_process(StringView process_name, pid_t pid)
     return ByteString::formatted("org.ladybird.{}.helper.{}", process_name, pid);
 }
 
-static ErrorOr<ByteString> application_directory()
+[[maybe_unused]] static ErrorOr<ByteString> application_directory()
 {
     if (s_ladybird_binary_path.has_value())
         return *s_ladybird_binary_path;
@@ -75,11 +75,15 @@ void platform_init(Optional<ByteString> ladybird_binary_path)
     s_ladybird_binary_path = move(ladybird_binary_path);
 
     s_ladybird_resource_root = [] {
+#if defined(AK_OS_TAU)
+        return ByteString { "/res"sv };
+#else
         auto app_dir = MUST(application_directory());
 #ifdef AK_OS_MACOS
         return LexicalPath(app_dir).parent().append("Resources"sv).string();
 #else
         return find_prefix(LexicalPath(app_dir)).append("share/Lagom"sv).string();
+#endif
 #endif
     }();
 

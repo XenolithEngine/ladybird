@@ -27,6 +27,11 @@
 #    include <RequestServer/SystemTrustWindows.h>
 #endif
 
+#if defined(AK_OS_TAU)
+#    include <openssl/rand.h>
+#    include <unistd.h>
+#endif
+
 namespace RequestServer {
 
 // The cipher suites that browsers offer, in their order of preference.
@@ -86,6 +91,20 @@ static CipherSuiteLists const& enabled_cipher_suites()
 
 ErrorOr<void> initialize_libcurl()
 {
+#if defined(AK_OS_TAU)
+    // The package receives entropy from Tau's random service.
+    if (RAND_status() != 1) {
+        Array<u8, 48> entropy;
+        if (getentropy(entropy.data(), entropy.size()) != 0)
+            return Error::from_errno(errno);
+        RAND_seed(entropy.data(), entropy.size());
+        OPENSSL_cleanse(entropy.data(), entropy.size());
+        if (RAND_status() != 1) {
+            ERR_print_errors_fp(stderr);
+            return Error::from_string_literal("Could not seed OpenSSL from Tau entropy");
+        }
+    }
+#endif
     auto result = curl_global_init(CURL_GLOBAL_ALL);
     if (result != CURLE_OK) {
         warnln("curl_global_init failed: {}", curl_easy_strerror(result));

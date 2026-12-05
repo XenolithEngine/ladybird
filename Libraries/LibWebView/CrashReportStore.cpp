@@ -371,11 +371,16 @@ static ErrorOr<void> finish_report_file(Core::File& file, UnixDateTime crashed_a
 
 static ErrorOr<bool> try_lock_for_lifetime(Core::File& file)
 {
+#if defined(AK_OS_TAU)
+    (void)file;
+    return Error::from_errno(ENOTSUP);
+#else
     if (flock(file.fd(), LOCK_EX | LOCK_NB) == 0)
         return true;
     if (errno == EWOULDBLOCK)
         return false;
     return Error::from_errno(errno);
+#endif
 }
 
 static void remove_path(ByteString const& path)

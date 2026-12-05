@@ -86,6 +86,10 @@ static Response failure(Error error)
 
 ErrorOr<NonnullOwnPtr<FileSystemStore>> FileSystemStore::create(ByteString directory)
 {
+#if defined(AK_OS_TAU)
+    (void)directory;
+    return AK::Error::from_errno(ENOTSUP);
+#else
     TRY(Core::Directory::create(directory, Core::Directory::CreateDirectories::Yes, 0700));
 
     // NB: The locks of the entries are kept by the one process that has the store, so no other process has it too.
@@ -97,6 +101,7 @@ ErrorOr<NonnullOwnPtr<FileSystemStore>> FileSystemStore::create(ByteString direc
     auto store = TRY(create(move(directory), move(database), false));
     store->m_lock_file = move(lock_file);
     return store;
+#endif
 }
 
 // Whether the path is a directory, and not a link to one, that is this user's own and that grants none of the access.

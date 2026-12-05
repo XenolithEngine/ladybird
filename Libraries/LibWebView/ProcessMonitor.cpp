@@ -8,7 +8,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/Process.h>
 #include <LibWebView/ProcessMonitor.h>
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
 #    include <LibCore/System.h>
 #endif
 
@@ -17,7 +17,7 @@ namespace WebView {
 ProcessMonitor::ProcessMonitor(Function<void(pid_t, Optional<int> exit_status)> exit_handler)
     : m_on_process_exit(move(exit_handler))
 {
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     m_signal_handle = Core::EventLoop::register_signal(SIGCHLD, [this](int) {
         auto result = Core::System::waitpid(-1, WNOHANG);
         while (!result.is_error() && result.value().pid > 0) {
@@ -40,7 +40,7 @@ ProcessMonitor::~ProcessMonitor()
     for (pid_t pid : m_monitored_processes) {
         Core::EventLoop::unregister_process(pid);
     }
-#else
+#elif !defined(AK_OS_TAU)
     Core::EventLoop::unregister_signal(m_signal_handle);
 #endif
 }

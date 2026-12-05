@@ -262,6 +262,7 @@ private:
 };
 
 // The state of a WASI (wasi_snapshot_preview1) command. Its functions only work on Unix hosts.
+#if !defined(AK_OS_TAU)
 class WASM_API Wasi {
     AK_MAKE_NONCOPYABLE(Wasi);
     AK_MAKE_NONMOVABLE(Wasi);
@@ -289,5 +290,7 @@ public:
 private:
     FFI::WasmWasi* m_wasi { nullptr };
 };
+#endif
+
 
 }

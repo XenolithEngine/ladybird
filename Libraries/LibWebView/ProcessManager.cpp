@@ -13,6 +13,12 @@
 #include <LibIPC/Connection.h>
 #include <LibWebView/ProcessManager.h>
 
+#if defined(AK_OS_TAU)
+#    include <LibIPC/StartupTransport.h>
+#    include <libtau/module.hpp>
+#    include <libtau/root.hpp>
+#endif
+
 namespace WebView {
 
 Optional<ProcessType> process_type_from_name(StringView name)
@@ -136,6 +142,46 @@ ChildIdentity ProcessManager::add_process(WebView::Process&& process)
         m_process_monitor.add_process(*core_process);
     return { child_id, pid };
 }
+
+#if defined(AK_OS_TAU)
+ErrorOr<void> ProcessManager::watch_managed_tau_service(StringView interface)
+{
+    auto name = interface.to_byte_string();
+    if (m_watched_tau_services.contains(name))
+        return {};
+    if (!m_managed_tau_watch_bit)
+        m_managed_tau_watch_bit = tau::module::allocBit();
+    if (!m_managed_tau_watch_bit)
+        return Error::from_errno(ENOMEM);
+    if (tau::root::watch(name.characters(), m_managed_tau_watch_bit) != 0)
+        return Error::from_string_literal("Could not watch the managed Tau service");
+    m_watched_tau_services.set(move(name));
+    if (!m_managed_tau_timer) {
+        m_managed_tau_timer = Core::Timer::create_repeating(AK::Duration::from_milliseconds(20), [this] { check_managed_tau_services(); });
+        m_managed_tau_timer->start();
+    }
+    return {};
+}
+
+void ProcessManager::check_managed_tau_services()
+{
+    if (!tau::module::poll(m_managed_tau_watch_bit))
+        return;
+    Vector<u64> exited;
+    for (auto const& entry : m_processes) {
+        auto instance = entry.value.managed_tau_instance();
+        if (!instance.has_value())
+            continue;
+        auto state = IPC::managed_tau_service(process_name_from_type(entry.value.type()), IPC::ManagedTauAction::Inspect);
+        if (!state.is_error() && (!state.value().running || state.value().instance != *instance))
+            exited.append(entry.key);
+    }
+    for (auto child : exited) {
+        if (auto process = remove_process(child); process.has_value())
+            on_process_exited(process.release_value(), {});
+    }
+}
+#endif
 
 ErrorOr<void> ProcessManager::terminate_child(u64 child_id, Core::Process::TerminationMode mode)
 {

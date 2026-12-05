@@ -34,6 +34,10 @@ class WEBVIEW_API Process {
 
 public:
     Process(ProcessType type, RefPtr<IPC::ConnectionBase> connection, Core::Process process);
+#if defined(AK_OS_TAU)
+    static Process for_managed_tau(ProcessType, RefPtr<IPC::ConnectionBase>, pid_t, u32 instance);
+    Optional<u32> managed_tau_instance() const { return m_managed_tau_instance; }
+#endif
     static Process for_browser();
     ~Process();
 
@@ -130,6 +134,9 @@ private:
 
     Process(ProcessType, pid_t);
 
+#if defined(AK_OS_TAU)
+    Optional<u32> m_managed_tau_instance;
+#endif
     pid_t m_pid { -1 };
     // NB: The browser's own record has no process of its own to hold. On Windows, holding the process keeps its handle,
     //     and with it its PID, until this record is gone.

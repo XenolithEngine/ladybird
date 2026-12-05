@@ -21,13 +21,13 @@
 #    include <poll.h>
 #    include <sys/syscall.h>
 #endif
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
 #    include <errno.h>
 #    include <signal.h>
 #    include <unistd.h>
 #endif
 
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
 // How long the Hub may take to end by itself once the UI is gone.
 static constexpr u32 seconds_to_outlive_the_ui = 10;
 
@@ -81,7 +81,7 @@ static void wait_for_process_to_exit(pid_t pid)
 static void end_with_ui_process([[maybe_unused]] Main::Arguments const& arguments)
 {
     // FIXME: Do this on Windows as well.
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     // NB: This starts before the arguments are parsed, as that is where the Hub may begin to wait.
     Optional<pid_t> ui_pid;
     for (auto argument : arguments.strings) {
@@ -104,7 +104,12 @@ static void end_with_ui_process([[maybe_unused]] Main::Arguments const& argument
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
-#if !defined(AK_OS_WINDOWS)
+#if defined(AK_OS_TAU)
+    auto startup = TRY(IPC::take_over_managed_tau_startup("ladybird"sv));
+    auto command_line = startup.argument_views("ladybird-hub"sv);
+    arguments = { .argc = static_cast<int>(command_line.size()), .strings = command_line.span() };
+#endif
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     MUST(Core::System::signal(SIGPIPE, SIG_IGN));
 #endif
 
@@ -125,7 +130,11 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     // Headless mode runs on its own, with no UI to serve.
     RefPtr<Hub::ConnectionFromUI> connection;
     if (!Hub::Application::browser_options().headless_mode.has_value()) {
+#if defined(AK_OS_TAU)
+        auto transport = move(startup.transport);
+#else
         auto transport = TRY(IPC::take_over_startup_transport(application->ui_mach_server_name()));
+#endif
         connection = Hub::ConnectionFromUI::construct(move(transport));
 
         // NB: Translating and finding the location need a run loop on macOS, and the UI is the process that has one.

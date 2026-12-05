@@ -7,6 +7,7 @@
 #include <AK/Random.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/AnonymousBuffer.h>
+#include <LibCore/MappedFile.h>
 #include <LibCore/File.h>
 #include <LibCore/System.h>
 #include <LibGfx/Font/FontDatabase.h>
@@ -96,7 +97,11 @@ ErrorOr<void> FontService::build_catalog()
     };
     Vector<CollectedFace> collected_faces;
 
+#if defined(AK_OS_TAU)
+    Vector<String> directories { "/res/fonts"_string };
+#else
     auto directories = TRY(Gfx::FontDatabase::font_directories());
+#endif
     directories.extend(m_additional_font_directories);
     for (auto const& directory : directories) {
         auto uri = TRY(String::formatted("file://{}", directory));
@@ -180,7 +185,11 @@ ErrorOr<void> FontService::build_empty_catalog()
 
 ErrorOr<IPC::File> FontService::create_immutable_font_data(ReadonlyBytes bytes)
 {
-#if defined(F_ADD_SEALS) && defined(F_SEAL_GROW) && defined(F_SEAL_SHRINK) && defined(F_SEAL_WRITE) && defined(F_SEAL_SEAL)
+#if defined(AK_OS_TAU)
+    auto buffer = TRY(Core::AnonymousBuffer::create_with_size(bytes.size()));
+    bytes.copy_to({ buffer.data<u8>(), buffer.size() });
+    return IPC::File::adopt_read_only_tau_region(IPC::Attachment::from_tau_slot(TRY(buffer.export_read_only_tau_region())), bytes.size());
+#elif defined(F_ADD_SEALS) && defined(F_SEAL_GROW) && defined(F_SEAL_SHRINK) && defined(F_SEAL_WRITE) && defined(F_SEAL_SEAL)
     // Written through the descriptor: the write seal fails with EBUSY while any process maps the memory writable, which
     // a helper forked by the main thread would do until it execs.
     auto file = IPC::File::adopt_fd(TRY(Core::System::anon_create(bytes.size(), O_CLOEXEC, Core::System::AllowSealing::Yes)));
@@ -239,7 +248,14 @@ Gfx::BrokeredFont FontService::open_font_without_lock(u64 generation, u64 face_i
         return {};
 
     if (auto source = m_font_sources.get(face_id); source.has_value()) {
+#if defined(AK_OS_TAU)
+        auto resource = Core::MappedFile::snapshot_resource(source->path);
+        if (resource.is_error())
+            return {};
+        auto file = create_immutable_font_data(resource.value()->bytes());
+#else
         auto file = Core::File::open(source->path, Core::File::OpenMode::Read);
+#endif
         if (file.is_error())
             return {};
         return {
@@ -247,7 +263,11 @@ Gfx::BrokeredFont FontService::open_font_without_lock(u64 generation, u64 face_i
             .source = Gfx::BrokeredFontFile {
                 .ttc_index = source->ttc_index,
                 .format = source->format,
+#if defined(AK_OS_TAU)
+                .file = file.release_value(),
+#else
                 .file = IPC::File::adopt_file(file.release_value()),
+#endif
             },
         };
     }

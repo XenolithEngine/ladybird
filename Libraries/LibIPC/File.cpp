@@ -12,6 +12,11 @@
 #include <LibIPC/Decoder.h>
 #include <LibIPC/File.h>
 
+#if defined(AK_OS_TAU)
+#    include <libtau/caps.hpp>
+#    include <libtau/module.hpp>
+#endif
+
 namespace IPC {
 
 File File::adopt_file(NonnullOwnPtr<Core::File> file)
@@ -139,6 +144,10 @@ File::File(int fd)
 
 File::File(File&& other)
     : m_fd(exchange(other.m_fd, -1))
+#    if defined(AK_OS_TAU)
+    , m_tau_region(move(other.m_tau_region))
+    , m_tau_region_size(exchange(other.m_tau_region_size, 0))
+#    endif
 {
 }
 
@@ -148,6 +157,10 @@ File& File::operator=(File&& other)
         if (m_fd != -1)
             (void)Core::System::close(m_fd);
         m_fd = exchange(other.m_fd, -1);
+#    if defined(AK_OS_TAU)
+        m_tau_region = move(other.m_tau_region);
+        m_tau_region_size = exchange(other.m_tau_region_size, 0);
+#    endif
     }
     return *this;
 }
@@ -158,8 +171,33 @@ File::~File()
         (void)Core::System::close(m_fd);
 }
 
+#    if defined(AK_OS_TAU)
+ErrorOr<File> File::adopt_read_only_tau_region(Attachment region, size_t size)
+{
+    tau_cspace_identify_results identity {};
+    auto slot = region.tau_slot();
+    constexpr auto unit = size_t { 1 } << TAU_OBJ_REGION_SMALL_BITS;
+    if (!slot || !size
+        || tau::sys::cspaceIdentify(tau::module::info().cspace, slot, identity) != TAU_OK
+        || identity.info.type != TAU_OBJ_REGION || identity.info.b || identity.info.c
+        || identity.info.rights != TAU_RIGHT_READ
+        || identity.info.a / unit != (size / unit + (size % unit != 0)))
+        return Error::from_string_literal("Expected a read-only Tau file Region");
+    File file;
+    file.m_tau_region = move(region);
+    file.m_tau_region_size = size;
+    return file;
+}
+#    endif
+
 ErrorOr<File> File::clone() const
 {
+#    if defined(AK_OS_TAU)
+    if (m_tau_region.tau_slot()) {
+        auto clone = Attachment::from_tau_slot(tau::caps::copyOf(m_tau_region.tau_slot(), TAU_RIGHT_READ));
+        return adopt_read_only_tau_region(move(clone), m_tau_region_size);
+    }
+#    endif
     return clone_fd(m_fd);
 }
 
@@ -187,6 +225,11 @@ template<>
 ErrorOr<File> decode(Decoder& decoder)
 {
     auto attachment = TRY(decoder.attachments().try_dequeue());
+#    if defined(AK_OS_TAU)
+    auto size = TRY(decoder.decode<u64>());
+    if (attachment.tau_slot())
+        return File::adopt_read_only_tau_region(move(attachment), size);
+#    endif
     int fd = attachment.to_fd();
     if (fd < 0)
         return Error::from_string_literal("Failed to obtain fd from attachment");

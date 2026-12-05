@@ -56,7 +56,7 @@
 
 #include <LibIPC/SingleServer.h>
 
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
 #    include <signal.h>
 static void crash_signal_handler(int signo)
 {
@@ -98,7 +98,7 @@ static void install_crash_signal_handlers()
     sigaction(SIGABRT, &sa, nullptr);
     sigaction(SIGILL, &sa, nullptr);
 }
-#else
+#elif defined(AK_OS_WINDOWS)
 #    include <AK/Windows.h>
 #    include <signal.h>
 
@@ -176,6 +176,11 @@ struct ProcessState {
 //     reference to a cell. Keep ladybird_main() down to what has to outlive the event loop, and never a cell.
 NEVER_INLINE static ErrorOr<ProcessState> initialize_process(Main::Arguments arguments)
 {
+#if defined(AK_OS_TAU)
+    auto startup = TRY(IPC::take_over_managed_tau_startup("ladybird-hub"sv));
+    auto command_line = startup.argument_views("ladybird-render"sv);
+    arguments = { .argc = static_cast<int>(command_line.size()), .strings = command_line.span() };
+#endif
     WebView::platform_init();
 
     Web::Platform::EventLoopPlugin::install(*new Web::Platform::EventLoopPlugin);
@@ -308,7 +313,11 @@ NEVER_INLINE static ErrorOr<ProcessState> initialize_process(Main::Arguments arg
     if (!disable_sandbox)
         TRY(RendererSandbox::apply_sandbox(mach_server_name));
 
+#if defined(AK_OS_TAU)
+    auto webcontent_client = IPC::new_client_connection<WebContent::ConnectionFromClient>(move(startup.transport), enable_test_mode);
+#else
     auto webcontent_client = TRY(IPC::take_over_accepted_client_from_system_server<WebContent::ConnectionFromClient>(mach_server_name, enable_test_mode));
+#endif
 
     auto& heap = Web::Bindings::main_thread_vm().heap();
     webcontent_client->on_request_server_connection = [&heap](auto const& handle, auto client_id, auto const& top_level_site) {
@@ -352,13 +361,15 @@ NEVER_INLINE static ErrorOr<ProcessState> initialize_process(Main::Arguments arg
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
     MUST(Core::System::signal(SIGPIPE, SIG_IGN));
 #endif
 
     AK::set_rich_debug_enabled(true);
 
+#if !defined(AK_OS_TAU)
     install_crash_signal_handlers();
+#endif
 
     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
     auto process_state = TRY(initialize_process(arguments));

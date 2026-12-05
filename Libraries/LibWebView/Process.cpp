@@ -16,6 +16,7 @@
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibWebView/Application.h>
+#include <LibIPC/StartupTransport.h>
 #include <LibWebView/Process.h>
 #include <LibWebView/ProcessManager.h>
 
@@ -50,6 +51,16 @@ Process::Process(ProcessType type, pid_t pid)
 {
 }
 
+#if defined(AK_OS_TAU)
+Process Process::for_managed_tau(ProcessType type, RefPtr<IPC::ConnectionBase> connection, pid_t pid, u32 instance)
+{
+    Process process { type, pid };
+    process.m_connection = move(connection);
+    process.m_managed_tau_instance = instance;
+    return process;
+}
+#endif
+
 Process Process::for_browser()
 {
     return Process { ProcessType::Browser, Core::System::getpid() };
@@ -74,6 +85,12 @@ void Process::save_crash_report(Optional<int> exit_status)
 
 ErrorOr<void> Process::terminate(Core::Process::TerminationMode mode) const
 {
+#if defined(AK_OS_TAU)
+    if (m_managed_tau_instance.has_value()) {
+        TRY(IPC::managed_tau_service(process_name_from_type(m_type), IPC::ManagedTauAction::Stop));
+        return {};
+    }
+#endif
     if (!m_process.has_value())
         return Error::from_errno(ESRCH);
     return m_process->terminate(mode);

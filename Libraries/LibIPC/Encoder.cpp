@@ -194,6 +194,12 @@ ErrorOr<void> encode(Encoder& encoder, File const& file)
     auto attachment = file.take_attachment();
     VERIFY(attachment.is_valid());
     TRY(encoder.append_attachment(move(attachment)));
+#elif defined(AK_OS_TAU)
+    auto attachment = file.take_tau_region();
+    if (!attachment.tau_slot())
+        return Error::from_errno(ENOTSUP);
+    TRY(encoder.encode(static_cast<u64>(file.tau_region_size())));
+    TRY(encoder.append_attachment(move(attachment)));
 #else
     int fd = file.take_fd();
     VERIFY(fd >= 0);

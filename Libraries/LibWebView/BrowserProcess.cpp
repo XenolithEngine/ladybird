@@ -39,6 +39,17 @@
 
 namespace WebView {
 
+#if defined(AK_OS_TAU)
+
+ErrorOr<BrowserProcess::ProcessDisposition> BrowserProcess::connect(Vector<ByteString> const&, NewWindow, StringView, StringView, Optional<pid_t>, Optional<UnixDateTime>)
+{
+    return Error::from_errno(ENOTSUP);
+}
+
+BrowserProcess::~BrowserProcess() = default;
+
+#else
+
 static HashMap<int, RefPtr<UIProcessConnectionFromClient>>& connections()
 {
     static NeverDestroyed<HashMap<int, RefPtr<UIProcessConnectionFromClient>>> connections;
@@ -588,5 +599,7 @@ void UIProcessConnectionFromClient::create_new_window(Vector<ByteString> urls, I
     if (on_new_window)
         on_new_window(sanitize_urls(urls), is_private);
 }
+
+#endif
 
 }

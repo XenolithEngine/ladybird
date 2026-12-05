@@ -12,6 +12,7 @@
 #include <LibCore/System.h>
 #include <sys/mman.h>
 #if defined(AK_OS_TAU)
+#    include <LibCore/AnonymousBuffer.h>
 #    include <unistd.h>
 #endif
 
@@ -143,6 +144,22 @@ MappedFile::MappedFile(void* mapping, size_t mapping_size, void* data, size_t si
     , m_size(size)
 {
 }
+
+#if defined(AK_OS_TAU)
+ErrorOr<NonnullOwnPtr<MappedFile>> MappedFile::map_from_tau_region(u32 slot, size_t size)
+{
+    auto region = TRY(AnonymousBuffer::adopt_tau_region(slot, size));
+    return adopt_own(*new MappedFile(region));
+}
+
+MappedFile::MappedFile(AnonymousBuffer const& region)
+    : FixedMemoryStream(region.bytes())
+    , m_tau_region(region)
+    , m_data(const_cast<u8*>(region.bytes().data()))
+    , m_size(region.size())
+{
+}
+#endif
 
 MappedFile::~MappedFile()
 {

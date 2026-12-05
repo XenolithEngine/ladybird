@@ -131,12 +131,15 @@ find_package(ZLIB REQUIRED)
 
 pkg_check_modules(LIBPSL REQUIRED IMPORTED_TARGET libpsl)
 
-find_package(unofficial-angle CONFIG)
-if(unofficial-angle_FOUND)
-    set(ANGLE_TARGETS unofficial::angle::libEGL unofficial::angle::libGLESv2)
-else()
-    pkg_check_modules(angle REQUIRED IMPORTED_TARGET angle)
-    set(ANGLE_TARGETS PkgConfig::angle)
+# The CPU compositor on Tau does not provide WebGL contexts.
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Tau")
+    find_package(unofficial-angle CONFIG)
+    if(unofficial-angle_FOUND)
+        set(ANGLE_TARGETS unofficial::angle::libEGL unofficial::angle::libGLESv2)
+    else()
+        pkg_check_modules(angle REQUIRED IMPORTED_TARGET angle)
+        set(ANGLE_TARGETS PkgConfig::angle)
+    endif()
 endif()
 
 if (WIN32)

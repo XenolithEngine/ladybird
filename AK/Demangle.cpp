@@ -9,7 +9,11 @@
 #include <AK/StringBuilder.h>
 
 #ifndef AK_OS_WINDOWS
-#    include <cxxabi.h>
+#    ifdef AK_OS_TAU
+#        include <sprt/cxx/typeinfo>
+#    else
+#        include <cxxabi.h>
+#    endif
 #    include <dlfcn.h>
 #    include <stdlib.h>
 #    include <string.h>

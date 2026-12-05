@@ -24,14 +24,16 @@ unsafe extern "C" {
 /// The Tau service supplies its receive dispatcher. A native send completes when that dispatcher accepts it.
 pub struct TransportTau {
     endpoint: Mutex<Option<TauCapability>>,
+    paired: bool,
     closed: AtomicBool,
     inbox: Inbox<()>,
 }
 
 impl TransportTau {
-    pub(crate) fn new(endpoint: TauCapability, pipe: OwnedFd) -> Self {
+    pub(crate) fn new(endpoint: TauCapability, pipe: OwnedFd, paired: bool) -> Self {
         Self {
             endpoint: Mutex::new(Some(endpoint)),
+            paired,
             closed: AtomicBool::new(false),
             inbox: Inbox::new(Some(File::from(pipe))),
         }
@@ -112,7 +114,7 @@ impl TransportTau {
         let endpoint = lock(&self.endpoint).take();
         self.closed.store(true, Ordering::Release);
         self.inbox.end_local_io();
-        if let Some(endpoint) = endpoint.filter(|_| !self.inbox.peer_eof()) {
+        if let Some(endpoint) = endpoint.filter(|_| !self.paired && !self.inbox.peer_eof()) {
             // SAFETY: The endpoint remains owned through the native send.
             unsafe { ipc_tau_send_close(endpoint.slot()) };
         }

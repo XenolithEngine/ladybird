@@ -13,12 +13,17 @@
 
 #if defined(AK_OS_WINDOWS)
 #    include <LibIPC/HandleBroker.h>
+#elif defined(AK_OS_TAU)
+#    include <libtau/caps.hpp>
+#    include <libtau/module.hpp>
+#    include <libtau/root.hpp>
 #else
 #    include <sys/socket.h>
 #endif
 
 namespace IPC {
 
+#if !defined(AK_OS_TAU)
 static ErrorOr<void> encode_unprocessed(Encoder& encoder, ByteBuffer const& bytes, Vector<Attachment>& attachments)
 {
     TRY(encoder.encode(bytes));
@@ -40,6 +45,7 @@ static ErrorOr<void> decode_unprocessed(Decoder& decoder, ByteBuffer& bytes, Vec
         attachments.unchecked_append(decoder.attachments().dequeue());
     return {};
 }
+#endif
 
 #if defined(AK_OS_MACOS) || defined(AK_OS_IOS)
 
@@ -116,6 +122,107 @@ ErrorOr<TransportHandle> decode(Decoder& decoder)
     TransportHandle handle { move(receive_right), move(send_right) };
     TRY(decode_unprocessed(decoder, handle.m_unprocessed_bytes, handle.m_unprocessed_attachments));
     return handle;
+}
+
+#elif defined(AK_OS_TAU)
+
+namespace {
+
+constexpr u32 receive_rights = TAU_RIGHT_READ | TAU_RIGHT_SHUTDOWN;
+constexpr u32 send_rights = TAU_RIGHT_WRITE | TAU_RIGHT_GRANT | TAU_RIGHT_SHUTDOWN;
+
+bool has_endpoint_rights(Attachment const& attachment, u32 rights)
+{
+    tau_cspace_identify_results identity {};
+    return attachment.tau_slot()
+        && tau::sys::cspaceIdentify(tau::module::info().cspace, attachment.tau_slot(), identity) == TAU_OK
+        && identity.info.type == TAU_OBJ_ENDPOINT && identity.info.rights == rights;
+}
+
+}
+
+TransportHandle::TransportHandle(Attachment receive_endpoint, Attachment send_endpoint)
+    : m_receive_endpoint(move(receive_endpoint))
+    , m_send_endpoint(move(send_endpoint))
+{
+}
+
+TransportHandle::~TransportHandle()
+{
+    shutdown_tau();
+}
+
+TransportHandle& TransportHandle::operator=(TransportHandle&& other)
+{
+    if (this != &other) {
+        shutdown_tau();
+        m_receive_endpoint = move(other.m_receive_endpoint);
+        m_send_endpoint = move(other.m_send_endpoint);
+    }
+    return *this;
+}
+
+void TransportHandle::shutdown_tau()
+{
+    if (!m_receive_endpoint.tau_slot() && !m_send_endpoint.tau_slot())
+        return;
+    auto cspace = tau::module::info().cspace;
+    if (m_receive_endpoint.tau_slot())
+        (void)tau::sys::cspaceEndpointShutdown(cspace, m_receive_endpoint.tau_slot());
+    if (m_send_endpoint.tau_slot())
+        (void)tau::sys::cspaceEndpointShutdown(cspace, m_send_endpoint.tau_slot());
+}
+
+ErrorOr<NonnullOwnPtr<Transport>> TransportHandle::create_transport() const
+{
+    if (!m_receive_endpoint.tau_slot() || !m_send_endpoint.tau_slot())
+        return Error::from_errno(EBADF);
+    return Transport::adopt_paired_tau(move(m_receive_endpoint), move(m_send_endpoint));
+}
+
+ErrorOr<TransportHandlePair> TransportHandle::create_pair()
+{
+    i32 status = 0;
+    auto a = Attachment::from_tau_slot(tau::root::endpointAlloc(status));
+    auto b = Attachment::from_tau_slot(tau::root::endpointAlloc(status));
+    if (!a.tau_slot() || !b.tau_slot())
+        return Error::from_errno(ENOMEM);
+    auto receive_a = Attachment::from_tau_slot(tau::caps::copyOf(a.tau_slot(), receive_rights));
+    auto send_a = Attachment::from_tau_slot(tau::caps::copyOf(a.tau_slot(), send_rights));
+    auto receive_b = Attachment::from_tau_slot(tau::caps::copyOf(b.tau_slot(), receive_rights));
+    auto send_b = Attachment::from_tau_slot(tau::caps::copyOf(b.tau_slot(), send_rights));
+    if (!receive_a.tau_slot() || !send_a.tau_slot() || !receive_b.tau_slot() || !send_b.tau_slot())
+        return Error::from_errno(ENOMEM);
+    return TransportHandlePair {
+        TransportHandle { move(receive_a), move(send_b) },
+        TransportHandle { move(receive_b), move(send_a) },
+    };
+}
+
+template<>
+ErrorOr<void> encode(Encoder& encoder, TransportHandle const& handle)
+{
+    if (!handle.m_receive_endpoint.tau_slot() || !handle.m_send_endpoint.tau_slot())
+        return Error::from_errno(EBADF);
+    auto receive = Attachment::from_tau_slot(tau::caps::copyOf(handle.m_receive_endpoint.tau_slot(), receive_rights));
+    auto send = Attachment::from_tau_slot(tau::caps::copyOf(handle.m_send_endpoint.tau_slot(), send_rights));
+    if (!receive.tau_slot() || !send.tau_slot())
+        return Error::from_errno(ENOMEM);
+    TRY(encoder.append_attachment(move(receive)));
+    TRY(encoder.append_attachment(move(send)));
+    handle.m_receive_endpoint = {};
+    handle.m_send_endpoint = {};
+    return {};
+}
+
+template<>
+ErrorOr<TransportHandle> decode(Decoder& decoder)
+{
+    auto receive = TRY(decoder.attachments().try_dequeue());
+    auto send = TRY(decoder.attachments().try_dequeue());
+    if (!has_endpoint_rights(receive, receive_rights) || !has_endpoint_rights(send, send_rights))
+        return Error::from_string_literal("TransportHandle: Invalid Tau endpoint rights");
+    return TransportHandle { move(receive), move(send) };
 }
 
 #else

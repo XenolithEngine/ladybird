@@ -32,11 +32,16 @@ public:
 
     TransportHandle() = default;
     TransportHandle(TransportHandle&&) = default;
+#if defined(AK_OS_TAU)
+    TransportHandle& operator=(TransportHandle&&);
+    ~TransportHandle();
+#else
     TransportHandle& operator=(TransportHandle&&) = default;
+#endif
 
 #if defined(AK_OS_MACOS) || defined(AK_OS_IOS)
     TransportHandle(Core::MachPort receive_right, Core::MachPort send_right);
-#else
+#elif !defined(AK_OS_TAU)
     explicit TransportHandle(File);
 
     // For a transport that hands over the start of a message that it has read off the socket. The rest of the message
@@ -53,11 +58,18 @@ private:
 #if defined(AK_OS_MACOS) || defined(AK_OS_IOS)
     mutable Core::MachPort m_receive_right;
     mutable Core::MachPort m_send_right;
+#elif defined(AK_OS_TAU)
+    TransportHandle(Attachment receive_endpoint, Attachment send_endpoint);
+    void shutdown_tau();
+    mutable Attachment m_receive_endpoint;
+    mutable Attachment m_send_endpoint;
 #else
     mutable File m_file;
 #endif
+#if !defined(AK_OS_TAU)
     mutable ByteBuffer m_unprocessed_bytes;
     mutable Vector<Attachment> m_unprocessed_attachments;
+#endif
 
     template<typename U>
     friend ErrorOr<void> encode(Encoder&, U const&);

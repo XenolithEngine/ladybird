@@ -110,10 +110,10 @@ pub unsafe extern "C" fn ipc_transport_create_from_socket(
 /// Takes ownership of the Tau endpoint capability and the open pipe descriptor.
 #[cfg(target_os = "tau")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ipc_transport_create_tau(endpoint: u32, notify_fd: c_int) -> *mut RustTransport {
+pub unsafe extern "C" fn ipc_transport_create_tau(endpoint: u32, notify_fd: c_int, paired: bool) -> *mut RustTransport {
     let endpoint = unsafe { crate::attachment::TauCapability::adopt(endpoint) };
     let notify_pipe = unsafe { OwnedFd::from_raw_fd(notify_fd) };
-    Box::into_raw(Box::new(RustTransport(Transport::new(endpoint, notify_pipe))))
+    Box::into_raw(Box::new(RustTransport(Transport::new(endpoint, notify_pipe, paired))))
 }
 
 /// # Safety

@@ -124,6 +124,8 @@ ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, 
     auto received = tau::ipc::recv(receive_endpoint, reply_slot, message);
     if (received.status != TAU_OK) {
         tau_peer_closed();
+        if (received.status == TAU_EDELETED)
+            return ShouldShutdown::Yes;
         return Error::from_string_literal("Transport: Tau receive failed");
     }
     if (received.notification)

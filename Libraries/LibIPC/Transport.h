@@ -26,6 +26,8 @@
 #include <LibIPC/TransportHandle.h>
 #if defined(AK_OS_MACOS) || defined(AK_OS_IOS)
 #    include <LibCore/MachPort.h>
+#elif defined(AK_OS_TAU)
+#    include <LibThreading/Thread.h>
 #endif
 
 namespace IPC {
@@ -72,6 +74,7 @@ public:
 #if defined(AK_OS_TAU)
     // Takes the peer endpoint. One service thread dispatches the receive endpoint until EOF.
     static ErrorOr<NonnullOwnPtr<Transport>> adopt_tau(Attachment peer_endpoint);
+    static ErrorOr<NonnullOwnPtr<Transport>> adopt_paired_tau(Attachment receive_endpoint, Attachment peer_endpoint);
     static ErrorOr<NonnullOwnPtr<Transport>> open_managed_tau(StringView peer_name);
     void tau_peer_closed();
 #endif
@@ -137,6 +140,11 @@ private:
     RefPtr<Core::Notifier> m_read_hook_notifier;
     Function<void()> m_on_read_hook;
 #if defined(AK_OS_TAU)
+    void shutdown_paired_tau();
+    Attachment m_tau_receive_endpoint;
+    Attachment m_tau_peer_shutdown;
+    Attachment m_tau_reply;
+    RefPtr<Threading::Thread> m_tau_dispatcher;
     Optional<u64> m_tau_peer_badge;
 #endif
 };

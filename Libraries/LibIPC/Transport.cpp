@@ -15,6 +15,11 @@
 
 #if defined(AK_OS_WINDOWS)
 #    include <LibIPC/HandleBroker.h>
+#elif defined(AK_OS_TAU)
+#    include <AK/ScopeGuard.h>
+#    include <libtau/caps.hpp>
+#    include <libtau/module.hpp>
+#    include <libtau/root.hpp>
 #endif
 
 namespace IPC {
@@ -98,13 +103,60 @@ ErrorOr<NonnullOwnPtr<Transport>> Transport::adopt_tau(Attachment peer_endpoint)
     if (!peer_endpoint.tau_slot())
         return Error::from_errno(EBADF);
     auto pipe = TRY(create_read_notification_pipe());
-    auto* transport = FFI::ipc_transport_create_tau(peer_endpoint.release_tau_slot(), release_into_descriptor(move(pipe.write_end)));
+    auto* transport = FFI::ipc_transport_create_tau(peer_endpoint.release_tau_slot(), release_into_descriptor(move(pipe.write_end)), false);
     return adopt_own(*new Transport(transport, move(pipe.read_end)));
 }
 
 ErrorOr<Transport::Paired> Transport::create_paired()
 {
-    return Error::from_errno(ENOTSUP);
+    auto pair = TRY(TransportHandle::create_pair());
+    auto local = TRY(pair.first.create_transport());
+    return Paired { move(local), move(pair.second) };
+}
+
+ErrorOr<NonnullOwnPtr<Transport>> Transport::adopt_paired_tau(Attachment receive_endpoint, Attachment peer_endpoint)
+{
+    auto const cspace = tau::module::info().cspace;
+    auto receive_slot = receive_endpoint.tau_slot();
+    auto peer_slot = peer_endpoint.tau_slot();
+    if (!receive_slot || !peer_slot)
+        return Error::from_errno(EBADF);
+    ArmedScopeGuard abort = [&] {
+        (void)tau::sys::cspaceEndpointShutdown(cspace, receive_slot);
+        (void)tau::sys::cspaceEndpointShutdown(cspace, peer_slot);
+    };
+    auto peer_shutdown = Attachment::from_tau_slot(tau::caps::copyOf(peer_slot, TAU_RIGHT_SHUTDOWN));
+    i32 status = 0;
+    auto reply = Attachment::from_tau_slot(tau::root::reply(status));
+    if (!peer_shutdown.tau_slot() || !reply.tau_slot())
+        return Error::from_errno(ENOMEM);
+    auto pipe = TRY(create_read_notification_pipe());
+    auto* rust_transport = FFI::ipc_transport_create_tau(peer_endpoint.release_tau_slot(), release_into_descriptor(move(pipe.write_end)), true);
+    auto transport = adopt_own(*new Transport(rust_transport, move(pipe.read_end)));
+    transport->m_tau_receive_endpoint = move(receive_endpoint);
+    transport->m_tau_peer_shutdown = move(peer_shutdown);
+    transport->m_tau_reply = move(reply);
+    abort.disarm();
+
+    auto receiver = TRY(Threading::Thread::try_create("IPC Tau"sv, [transport = transport.ptr()] {
+        for (;;) {
+            auto state = transport->receive_tau(transport->m_tau_receive_endpoint.tau_slot(), transport->m_tau_reply.tau_slot());
+            if (state.is_error() || state.value() == ShouldShutdown::Yes)
+                return 0;
+        }
+    }));
+    TRY(receiver->try_start());
+    transport->m_tau_dispatcher = move(receiver);
+    return transport;
+}
+
+void Transport::shutdown_paired_tau()
+{
+    if (!m_tau_receive_endpoint.tau_slot())
+        return;
+    auto cspace = tau::module::info().cspace;
+    (void)tau::sys::cspaceEndpointShutdown(cspace, m_tau_receive_endpoint.tau_slot());
+    (void)tau::sys::cspaceEndpointShutdown(cspace, m_tau_peer_shutdown.tau_slot());
 }
 
 ErrorOr<NonnullOwnPtr<Transport>> Transport::from_socket(NonnullOwnPtr<Core::LocalSocket>)
@@ -263,6 +315,11 @@ Transport::Transport(FFI::RustTransport* transport, Core::Handle read_hook_pipe)
 
 Transport::~Transport()
 {
+#if defined(AK_OS_TAU)
+    shutdown_paired_tau();
+    if (m_tau_dispatcher)
+        VERIFY(!m_tau_dispatcher->join().is_error());
+#endif
     // NB: Destroying the transport releases the observer, after which nothing writes to the pipe.
     FFI::ipc_transport_destroy(m_transport);
     m_read_hook_notifier.clear();
@@ -308,12 +365,18 @@ bool Transport::is_open() const
 
 void Transport::close()
 {
+#if defined(AK_OS_TAU)
+    shutdown_paired_tau();
+#endif
     FFI::ipc_transport_close(m_transport);
 }
 
 void Transport::close_after_sending_all_pending_messages()
 {
     FFI::ipc_transport_close_after_sending_all_pending_messages(m_transport);
+#if defined(AK_OS_TAU)
+    shutdown_paired_tau();
+#endif
 }
 
 void Transport::wait_until_readable(Optional<MonotonicTime> deadline)

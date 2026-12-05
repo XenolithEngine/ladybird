@@ -20,13 +20,18 @@ mod platform {
     #[cfg(not(target_os = "macos"))]
     const MEMORY_TAG: i32 = -1;
 
+    #[cfg(target_os = "tau")]
+    const RESERVE_PROTECTION: i32 = libc::PROT_NONE;
+    #[cfg(not(target_os = "tau"))]
+    const RESERVE_PROTECTION: i32 = libc::PROT_READ | libc::PROT_WRITE;
+
     pub fn reserve_zeroed(size: usize) -> Option<NonNull<u8>> {
         // SAFETY: An anonymous mapping that the kernel places anywhere touches no existing memory.
         let address = unsafe {
             libc::mmap(
                 core::ptr::null_mut(),
                 size,
-                libc::PROT_READ | libc::PROT_WRITE,
+                RESERVE_PROTECTION,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
                 MEMORY_TAG,
                 0,
@@ -50,8 +55,18 @@ mod platform {
     /// # Safety
     ///
     /// The range must be within memory that reserve_zeroed() returned.
+    #[cfg(not(target_os = "tau"))]
     pub unsafe fn commit_reserved_zeroed(_address: NonNull<u8>, _size: usize) {
         // NB: Anonymous mappings are backed by zeroed pages as they are first touched.
+    }
+
+    /// # Safety
+    ///
+    /// The range must be an untouched, page-aligned part of a reservation.
+    #[cfg(target_os = "tau")]
+    pub unsafe fn commit_reserved_zeroed(address: NonNull<u8>, size: usize) {
+        // SAFETY: Tau backs the reserved range explicitly before it can be accessed.
+        unsafe { commit(address, size) };
     }
 
     /// # Safety

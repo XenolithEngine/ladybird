@@ -95,6 +95,8 @@ public:
     // it, and tells the requester once every one of them has handed over its frames, or gone away.
     void prepare_remote_descendants_for_screenshot(ConnectionFromWebContent& requester, Web::CompositorContextId, u64 request_id);
     void did_paint_contexts_for_screenshot(ConnectionFromWebContent& painter, u64 preparation_id);
+    void set_external_frame_mode(Web::CompositorContextId, bool);
+    bool paint_external_frame(Web::CompositorContextId, Gfx::PaintingSurface&);
     Optional<Gfx::ShareableBitmap> take_frame_snapshot(Web::CompositorContextId);
     void presented_bitmap_ready_to_paint(Web::CompositorContextId, i32 bitmap_id);
 

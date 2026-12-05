@@ -1080,6 +1080,18 @@ void ConnectionFromUI::view_set_wants_frame_notifications(u64 view_id, bool want
         view->set_wants_frame_notifications(wants_frame_notifications);
 }
 
+void ConnectionFromUI::view_disable_external_frames(u64 view_id)
+{
+    if (auto* view = find_view(view_id))
+        view->disable_external_frames();
+}
+
+Messages::HubServer::ViewDrawExternalFrameResponse ConnectionFromUI::view_draw_external_frame(u64 view_id, Compositing::ExternalFrameTarget target)
+{
+    auto* view = find_view(view_id);
+    return view && view->draw_external_frame(move(target));
+}
+
 void ConnectionFromUI::view_take_frame_snapshot(u64 view_id, u64 request_id)
 {
     auto* view = find_view(view_id);

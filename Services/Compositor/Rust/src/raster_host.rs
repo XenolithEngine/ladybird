@@ -819,7 +819,9 @@ impl RasterHost {
         let Some((size, file)) = buffer.shared_memory else {
             return Some(None);
         };
-        #[cfg(unix)]
+        #[cfg(target_os = "tau")]
+        let descriptor = file.release() as i32;
+        #[cfg(all(unix, not(target_os = "tau")))]
         let descriptor = std::os::fd::IntoRawFd::into_raw_fd(file.0);
         #[cfg(windows)]
         let (descriptor, _) = file.0.into_raw();

@@ -189,7 +189,11 @@ Utf16FlyString FontPlugin::compute_generic_font_name(GenericFont generic_font)
     if (generic_font == GenericFont::Math)
         return compute_generic_font_name(GenericFont::Serif);
 
+#if defined(AK_OS_TAU)
+    return "SerenitySans"_utf16_fly_string;
+#else
     return fallbacks.first();
+#endif
 }
 
 }

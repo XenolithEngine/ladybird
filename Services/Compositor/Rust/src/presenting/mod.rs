@@ -260,6 +260,7 @@ fn inflated(rect: IntRect, margin: i32) -> IntRect {
 }
 
 pub struct ContextPresenting {
+    pub external_frame_mode: bool,
     pub presents_to_client: bool,
     pub display_id: Option<u64>,
     pub display_refresh_rate: f64,
@@ -313,6 +314,7 @@ pub struct ContextPresenting {
 impl ContextPresenting {
     pub fn new(presents_to_client: bool) -> Self {
         Self {
+            external_frame_mode: false,
             presents_to_client,
             display_id: None,
             display_refresh_rate: 60.0,
@@ -814,14 +816,19 @@ impl ContextPresenting {
             .is_some_and(|painted_frame| painted_frame.draws_canvas(canvas_id))
     }
 
+    pub fn device_pixel_ratio(&self) -> f64 {
+        self.device_pixel_ratio
+    }
+
     pub fn did_submit_prepared_frame(&mut self, viewport_rect: IntRect) {
         self.presented_frame = Some(viewport_rect);
     }
 
     fn is_present_blocked(&self) -> bool {
-        self.backing_stores.is_rendering()
-            || self.frame_without_store_in_flight
-            || !self.backing_stores.has_available_store()
+        !self.external_frame_mode
+            && (self.backing_stores.is_rendering()
+                || self.frame_without_store_in_flight
+                || !self.backing_stores.has_available_store())
     }
 
     fn can_render_frame(&self, display_list: Option<&Rc<DisplayList>>) -> bool {

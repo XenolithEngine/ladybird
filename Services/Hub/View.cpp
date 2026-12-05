@@ -830,6 +830,12 @@ void View::did_install_backing_stores_in_ui()
     m_ui_awaits_first_frame_in_remote_layer = m_ui_hosts_remote_layer;
 }
 
+void View::did_request_external_frame(Gfx::IntSize size, double device_pixel_ratio)
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_view_request_external_frame(view_id(), size, device_pixel_ratio);
+}
+
 void View::did_present_frame_in_remote_layer(Gfx::IntSize size, double device_pixel_ratio)
 {
     if (!exchange(m_ui_awaits_first_frame_in_remote_layer, false) && !m_wants_frame_notifications)

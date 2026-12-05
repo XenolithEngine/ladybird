@@ -35,7 +35,8 @@ class WEBVIEW_API Process {
 public:
     Process(ProcessType type, RefPtr<IPC::ConnectionBase> connection, Core::Process process);
 #if defined(AK_OS_TAU)
-    static Process for_managed_tau(ProcessType, RefPtr<IPC::ConnectionBase>, pid_t, u32 instance);
+    static Process for_managed_tau(ProcessType, RefPtr<IPC::ConnectionBase>, pid_t, StringView service_name, u32 instance);
+    StringView managed_tau_name() const { return m_managed_tau_name; }
     Optional<u32> managed_tau_instance() const { return m_managed_tau_instance; }
 #endif
     static Process for_browser();
@@ -135,6 +136,7 @@ private:
     Process(ProcessType, pid_t);
 
 #if defined(AK_OS_TAU)
+    ByteString m_managed_tau_name;
     Optional<u32> m_managed_tau_instance;
 #endif
     pid_t m_pid { -1 };

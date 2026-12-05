@@ -18,12 +18,12 @@ use crate::painting::presentation::SentDisplayListChunks;
 use crate::render_state::SampledFrame;
 use crate::stage_thread::{InFlight, Relay, Riding, StageThread};
 use libcompositing_rust::ipc_types::{
-    Compositing_AsyncScrollingMetadata, Compositing_DisplayListProperties, Core_AnonymousBuffer, SharedDisplayList,
+    Compositing_AsyncScrollingMetadata, Compositing_DisplayListProperties, Core_AnonymousBuffer, SharedDisplayList, adopt_shared_memory_handle,
 };
 use libgfx_rust::font::FontHandle;
 use libgfx_rust::image_frame::ImageFrameHandle;
 use libipc_rust::cpp_connection::{FfiThreadSafeMessagePoster, ThreadSafeMessagePoster};
-use libipc_rust::wire::{EndpointMessage, File};
+use libipc_rust::wire::EndpointMessage;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -155,19 +155,10 @@ impl CompositorPoster {
         write(unsafe { ak::slice_from_raw_parts_mut(buffer.data, size) });
         // SAFETY: The owner is released once, after the last write.
         unsafe { web_compositor_shared_buffer_release(buffer.owner) };
-        #[cfg(unix)]
-        // SAFETY: C++ hands over a descriptor of its own.
-        let descriptor = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(buffer.descriptor) };
-        #[cfg(windows)]
-        // SAFETY: C++ hands over a descriptor of its own.
-        let descriptor = unsafe {
-            libipc_rust::transport_windows::OwnedDescriptor::from_raw(
-                buffer.descriptor,
-                libipc_rust::transport_windows::DescriptorKind::Handle,
-            )
-        };
+        // SAFETY: C++ transfers an open shared memory handle.
+        let handle = unsafe { adopt_shared_memory_handle(buffer.descriptor) };
         Some(Core_AnonymousBuffer {
-            shared_memory: Some((size as u64, File(descriptor))),
+            shared_memory: Some((size as u64, handle)),
         })
     }
 

@@ -620,6 +620,16 @@ void ViewImplementation::set_hosts_remote_layer(bool hosts_remote_layer)
     did_create_remote_layer(remote_layer->host_handle);
 }
 
+void ViewImplementation::disable_external_frames()
+{
+    Application::the().disable_external_frames(page().compositor_context_id());
+}
+
+bool ViewImplementation::draw_external_frame(Compositing::ExternalFrameTarget target)
+{
+    return Application::the().draw_external_frame(page().compositor_context_id(), move(target));
+}
+
 void ViewImplementation::take_frame_snapshot(Function<void(Optional<Gfx::ShareableBitmap>)> callback)
 {
     Application::the().take_frame_snapshot(page().compositor_context_id(), move(callback));

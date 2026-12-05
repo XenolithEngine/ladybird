@@ -32,6 +32,8 @@ private:
     virtual void die() override;
 
     virtual ErrorOr<OwnPtr<IPC::MessageBuffer>> handle_raw(IPC::RawMessage&) override;
+    virtual Messages::CompositorPresentationServer::DrawExternalFrameResponse draw_external_frame(Web::CompositorContextId, Compositing::ExternalFrameTarget) override;
+    virtual void disable_external_frames(Web::CompositorContextId) override;
     virtual void take_frame_snapshot(Web::CompositorContextId, u64 request_id) override;
 
     bool is_bound_to(Web::CompositorContextId) const;

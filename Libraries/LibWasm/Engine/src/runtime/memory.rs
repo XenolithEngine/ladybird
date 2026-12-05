@@ -351,7 +351,24 @@ mod platform {
     }
 
     pub unsafe fn commit(address: *mut u8, size: usize) -> bool {
-        unsafe { libc::mprotect(address.cast(), size, libc::PROT_READ | libc::PROT_WRITE) == 0 }
+        #[cfg(target_os = "tau")]
+        {
+            let mapping = unsafe {
+                libc::mmap(
+                    address.cast(),
+                    size,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED,
+                    -1,
+                    0,
+                )
+            };
+            mapping == address.cast()
+        }
+        #[cfg(not(target_os = "tau"))]
+        unsafe {
+            libc::mprotect(address.cast(), size, libc::PROT_READ | libc::PROT_WRITE) == 0
+        }
     }
 
     pub unsafe fn release(address: *mut u8, size: usize) {

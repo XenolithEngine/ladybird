@@ -195,6 +195,12 @@ ErrorOr<Core::AnonymousBuffer> decode(Decoder& decoder)
         return Error::from_string_literal("Anonymous buffer size does not fit on this platform");
 
     auto size = static_cast<size_t>(encoded_size);
+#if defined(AK_OS_TAU)
+    if (!size)
+        return Core::AnonymousBuffer::create_with_size(0);
+    auto region = TRY(decoder.attachments().try_dequeue());
+    return Core::AnonymousBuffer::adopt_tau_region(region.release_tau_slot(), size);
+#else
     auto anon_file = TRY(decoder.decode<IPC::File>());
 
     // The size is the sender's claim. Touching a mapping past the end of the file it maps raises SIGBUS, so a sender that
@@ -202,6 +208,7 @@ ErrorOr<Core::AnonymousBuffer> decode(Decoder& decoder)
     auto buffer = TRY(Core::AnonymousBuffer::create_from_handle(anon_file.take_handle(), size));
     TRY(buffer.validate_backing_size());
     return buffer;
+#endif
 }
 
 }

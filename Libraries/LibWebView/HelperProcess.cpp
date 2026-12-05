@@ -367,18 +367,24 @@ static ErrorOr<NonnullRefPtr<ClientType>> launch_server_process(
     }
     auto& manager = Application::process_manager();
     // Process indices are stable across Tau instances. Wait for the old instance to be reaped.
-    bool already_managed = false;
+    bool first_service_in_use = false;
+    bool second_renderer_in_use = false;
     manager.for_each_process([&](auto& process) {
-        already_managed |= process.type() == process_type;
+        first_service_in_use |= process.managed_tau_name() == server_name;
+        second_renderer_in_use |= process.managed_tau_name() == "ladybird-render-2"sv;
     });
-    if (already_managed)
-        return Error::from_errno(EBUSY);
+    if (first_service_in_use) {
+        if (process_type != ProcessType::WebContent || second_renderer_in_use)
+            return Error::from_errno(EBUSY);
+        server_name = "ladybird-render-2"sv;
+        interface = "tau.lb_render2@1"sv;
+    }
     TRY(manager.watch_managed_tau_service(interface));
     pid_t pid = 0;
     u32 instance = 0;
     auto transport = TRY(IPC::start_managed_tau_service(server_name, interface, arguments, pid, instance));
     auto client = adopt_ref(*new ClientType { move(transport), forward<ClientArguments>(client_arguments)... });
-    auto process = Process::for_managed_tau(process_type, client, pid, instance);
+    auto process = Process::for_managed_tau(process_type, client, pid, server_name, instance);
     process.set_is_private(is_private);
     auto identity = manager.add_process(move(process));
 #else

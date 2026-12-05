@@ -940,14 +940,22 @@ extern "C" WEB_API bool web_compositor_create_shared_buffer(size_t size, Web::Co
     auto buffer = Core::AnonymousBuffer::create_with_size(size);
     if (buffer.is_error())
         return false;
+#if defined(AK_OS_TAU)
+    auto descriptor = buffer.value().export_read_only_tau_region();
+#else
     auto descriptor = IPC::File::clone_fd(buffer.value().fd());
+#endif
     if (descriptor.is_error())
         return false;
     auto owner = make<Web::Compositor::SharedBufferForRust>(buffer.release_value());
     *out = {
         .data = owner->buffer.data<u8>(),
         .size = owner->buffer.size(),
+#if defined(AK_OS_TAU)
+        .descriptor = static_cast<i32>(descriptor.value()),
+#else
         .descriptor = descriptor.value().take_fd(),
+#endif
         .owner = owner.leak_ptr(),
     };
     return true;
@@ -960,10 +968,14 @@ extern "C" WEB_API void web_compositor_shared_buffer_release(void* owner)
 
 extern "C" WEB_API int web_compositor_shared_buffer_clone_descriptor(void* owner)
 {
-    auto descriptor = IPC::File::clone_fd(static_cast<Web::Compositor::SharedBufferForRust*>(owner)->buffer.fd());
-    if (descriptor.is_error())
-        return -1;
-    return descriptor.value().take_fd();
+    auto& buffer = static_cast<Web::Compositor::SharedBufferForRust*>(owner)->buffer;
+#if defined(AK_OS_TAU)
+    auto descriptor = buffer.export_read_only_tau_region();
+    return descriptor.is_error() ? -1 : static_cast<i32>(descriptor.value());
+#else
+    auto descriptor = IPC::File::clone_fd(buffer.fd());
+    return descriptor.is_error() ? -1 : descriptor.value().take_fd();
+#endif
 }
 
 // NB: A color space is the underlying value of a Bindings::PredefinedColorSpace.

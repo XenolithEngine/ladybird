@@ -52,10 +52,11 @@ Process::Process(ProcessType type, pid_t pid)
 }
 
 #if defined(AK_OS_TAU)
-Process Process::for_managed_tau(ProcessType type, RefPtr<IPC::ConnectionBase> connection, pid_t pid, u32 instance)
+Process Process::for_managed_tau(ProcessType type, RefPtr<IPC::ConnectionBase> connection, pid_t pid, StringView service_name, u32 instance)
 {
     Process process { type, pid };
     process.m_connection = move(connection);
+    process.m_managed_tau_name = service_name.to_byte_string();
     process.m_managed_tau_instance = instance;
     return process;
 }
@@ -87,7 +88,7 @@ ErrorOr<void> Process::terminate(Core::Process::TerminationMode mode) const
 {
 #if defined(AK_OS_TAU)
     if (m_managed_tau_instance.has_value()) {
-        TRY(IPC::managed_tau_service(process_name_from_type(m_type), IPC::ManagedTauAction::Stop));
+        TRY(IPC::managed_tau_service(m_managed_tau_name, IPC::ManagedTauAction::Stop));
         return {};
     }
 #endif

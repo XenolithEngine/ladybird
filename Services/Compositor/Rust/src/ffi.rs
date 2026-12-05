@@ -209,6 +209,16 @@ pub extern "C" fn compositor_core_canvas_content_changed(
     );
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn compositor_core_set_external_frame_mode(
+    core: &CompositorCore,
+    context_id: u64,
+    enabled: bool,
+    now_nanoseconds: i64,
+) {
+    core.set_external_frame_mode(CompositorContextId(context_id), enabled, time(now_nanoseconds));
+}
+
 /// Paints a screenshot of the context into the surface, answering false for a context with nothing to paint yet.
 ///
 /// # Safety

@@ -74,9 +74,27 @@ mod system {
     ///
     /// The range must be inside a mapping from `reserve()`, and not be memory already.
     pub unsafe fn commit(address: NonNull<u8>, size: usize) {
-        // SAFETY: The caller keeps the contract.
-        let result = unsafe { libc::mprotect(address.as_ptr().cast(), size, libc::PROT_READ | libc::PROT_WRITE) };
-        assert_eq!(result, 0, "the system has no memory for a column");
+        #[cfg(target_os = "tau")]
+        {
+            // SAFETY: The caller owns the uncommitted range in the sparse reservation.
+            let mapping = unsafe {
+                libc::mmap(
+                    address.as_ptr().cast(),
+                    size,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED,
+                    -1,
+                    0,
+                )
+            };
+            assert_eq!(mapping, address.as_ptr().cast(), "the system has no memory for a column");
+        }
+        #[cfg(not(target_os = "tau"))]
+        {
+            // SAFETY: The caller keeps the contract.
+            let result = unsafe { libc::mprotect(address.as_ptr().cast(), size, libc::PROT_READ | libc::PROT_WRITE) };
+            assert_eq!(result, 0, "the system has no memory for a column");
+        }
     }
 
     /// Gives the memory of a range back to the system. The range stays reserved.

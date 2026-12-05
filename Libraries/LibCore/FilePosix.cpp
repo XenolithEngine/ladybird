@@ -142,16 +142,6 @@ ErrorOr<void> File::set_blocking(bool enabled)
 
 ErrorOr<NonnullOwnPtr<File>> File::open_regular_file_or_directory(StringView canonical_path)
 {
-    // Intermediate directories need search permission, not read permission.
-#if defined(O_PATH)
-    static constexpr int directory_options = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#elif defined(O_SEARCH)
-    static constexpr int directory_options = O_SEARCH | O_NOFOLLOW | O_CLOEXEC;
-#else
-    static constexpr int directory_options = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#endif
-    static constexpr int file_options = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC;
-
     auto is_regular_file_or_directory = [](struct stat const& stat) {
         return S_ISREG(stat.st_mode) || S_ISDIR(stat.st_mode);
     };
@@ -159,6 +149,19 @@ ErrorOr<NonnullOwnPtr<File>> File::open_regular_file_or_directory(StringView can
     LexicalPath lexical_path { canonical_path };
     if (!lexical_path.is_absolute())
         return Error::from_errno(EINVAL);
+#if defined(AK_OS_TAU)
+    // The signed file view can expose a mount without a directory handle for its parent.
+    int fd = TRY(System::open(canonical_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+#else
+    // Intermediate directories need search permission, not read permission.
+#    if defined(O_PATH)
+    static constexpr int directory_options = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#    elif defined(O_SEARCH)
+    static constexpr int directory_options = O_SEARCH | O_NOFOLLOW | O_CLOEXEC;
+#    else
+    static constexpr int directory_options = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#    endif
+    static constexpr int file_options = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC;
     auto const& components = lexical_path.parts_view();
 
     int fd = -1;
@@ -177,6 +180,7 @@ ErrorOr<NonnullOwnPtr<File>> File::open_regular_file_or_directory(StringView can
             return Error::from_errno(EACCES);
         fd = TRY(System::openat(directory_fd, components.last(), file_options));
     }
+#endif
 
     auto file_or_error = adopt_fd(fd, OpenMode::Read);
     if (file_or_error.is_error()) {
@@ -186,7 +190,9 @@ ErrorOr<NonnullOwnPtr<File>> File::open_regular_file_or_directory(StringView can
     auto file = file_or_error.release_value();
     if (!is_regular_file_or_directory(TRY(file->stat())))
         return Error::from_errno(EACCES);
+#if !defined(AK_OS_TAU)
     TRY(file->set_blocking(true));
+#endif
     return file;
 }
 

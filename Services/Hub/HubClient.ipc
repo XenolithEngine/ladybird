@@ -360,6 +360,7 @@ endpoint HubClient
     view_clear_backing_stores(u64 view_id) =|
     // The handle's kind is None when the view has no remote layer, and the UI goes on showing backing stores.
     view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) =|
+    view_request_external_frame(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) =|
     view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) =|
     view_did_take_frame_snapshot(u64 view_id, u64 request_id, Optional<Gfx::ShareableBitmap> snapshot) =|
     view_did_hold_synchronized_resize_frame(u64 view_id, u64 token) =|

@@ -902,6 +902,16 @@ void CompositorState::finish_screenshot_preparation(u64 preparation_id)
         requester->async_remote_descendants_prepared_for_screenshot(finished->request_id);
 }
 
+void CompositorState::set_external_frame_mode(Web::CompositorContextId context_id, bool enabled)
+{
+    RustFFI::compositor_core_set_external_frame_mode(m_core, context_id.value(), enabled, now_nanoseconds());
+}
+
+bool CompositorState::paint_external_frame(Web::CompositorContextId context_id, Gfx::PaintingSurface& surface)
+{
+    return RustFFI::compositor_core_paint_screenshot(m_core, context_id.value(), &surface, 0, 0, now_nanoseconds());
+}
+
 Optional<Gfx::ShareableBitmap> CompositorState::take_frame_snapshot(Web::CompositorContextId context_id)
 {
     if (!presented_context_if_present(context_id))
@@ -1617,7 +1627,15 @@ RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
         .context_video_sinks_require_updates = [](void* host, u64 context_id) { return state_of(host).context_video_sinks_require_updates(Context { context_id }); },
         .set_maximum_display_refresh_rate = [](void* host, double refresh_rate) { state_of(host).set_maximum_display_refresh_rate(refresh_rate); },
         .map_shared_memory = [](void*, i32 descriptor, u64 size, u8** data, size_t* data_size) -> void* {
+#if defined(AK_OS_TAU)
+            auto region = IPC::Attachment::from_tau_slot(descriptor);
+            auto file = IPC::File::adopt_read_only_tau_region(move(region), size);
+            if (file.is_error())
+                return nullptr;
+            auto buffer = Core::AnonymousBuffer::adopt_tau_region(file.value().take_tau_region().release_tau_slot(), size);
+#else
             auto buffer = Core::AnonymousBuffer::create_from_anon_fd(descriptor, size);
+#endif
             if (buffer.is_error()) {
                 dbgln("Compositor: Could not map shared memory from WebContent: {}", buffer.error());
                 return nullptr;

@@ -20,6 +20,10 @@
 #include <AK/Utf16StringBuilder.h>
 #include <LibCompositing/FontServiceClient.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/System.h>
+#if defined(AK_OS_TAU)
+#    include <fcntl.h>
+#endif
 #include <LibCore/Process.h>
 #include <LibCore/StatsLog.h>
 #include <LibDevTools/IndexedDBSerialization.h>
@@ -546,7 +550,7 @@ void ConnectionFromClient::disconnect_from_image_decoder()
     WebWorker::post_to_worker_threads(disconnect);
 }
 
-void ConnectionFromClient::connect_to_compositor_process(IPC::TransportHandle handle, IPC::TransportHandle render_clock_handle)
+void ConnectionFromClient::connect_to_compositor_process(IPC::TransportHandle handle)
 {
     auto transport = MUST(handle.create_transport());
     m_compositor_connection = adopt_ref(*new Web::Compositor::CompositorConnection(move(transport)));
@@ -565,8 +569,13 @@ void ConnectionFromClient::connect_to_compositor_process(IPC::TransportHandle ha
     m_compositor_connection->on_request_video_presentation_channel = [this] {
         async_request_video_presentation_channel();
     };
+}
 
-    m_compositor_connection->attach_render_clock(move(render_clock_handle));
+void ConnectionFromClient::attach_compositor_render_clock(IPC::TransportHandle handle)
+{
+    if (!m_compositor_connection)
+        return;
+    m_compositor_connection->attach_render_clock(move(handle));
     m_compositor_connection->hand_poster_to_paint_thread();
 }
 
@@ -3737,12 +3746,21 @@ void ConnectionFromClient::handle_file_return(Web::PageId, i32 error, Optional<I
 
 void ConnectionFromClient::request_file(Web::PageId page_id, Web::FileRequest file_request)
 {
+#if defined(AK_OS_TAU)
+    (void)page_id;
+    // The renderer's signed VFS view supplies the file-scheme resources directly.
+    Core::deferred_invoke([file_request = move(file_request)]() mutable {
+        auto fd = Core::System::open(file_request.path(), O_RDONLY | O_CLOEXEC, 0);
+        file_request.on_file_request_finish(move(fd));
+    });
+#else
     i32 const id = last_id++;
 
     auto path = file_request.path();
     m_requested_files.set(id, move(file_request));
 
     async_did_request_file(page_id, path, id);
+#endif
 }
 
 void ConnectionFromClient::request_file_for_webdriver(Web::PageId page_id, u64 command_id, Web::FileRequest file_request)

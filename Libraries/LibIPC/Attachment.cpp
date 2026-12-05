@@ -15,6 +15,11 @@
 namespace IPC {
 
 #if defined(AK_OS_TAU)
+extern "C" u32 ipc_tau_copy_read_only_slot(u32 slot)
+{
+    return tau::caps::copyOf(slot, TAU_RIGHT_READ);
+}
+
 extern "C" void ipc_tau_drop_slot(u32 slot)
 {
     tau::caps::drop(slot);

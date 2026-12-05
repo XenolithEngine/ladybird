@@ -1,3 +1,4 @@
+#include <LibCompositing/ExternalFrameTarget.h>
 #include <AK/JsonValue.h>
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibHTTP/Cookie/IncludeCredentials.h>
@@ -273,6 +274,8 @@ endpoint HubServer
     view_set_hosts_remote_layer(u64 view_id, bool hosts_remote_layer) =|
     // The UI hears of the first frame shown in a new remote layer, and of every frame while it wants to.
     view_set_wants_frame_notifications(u64 view_id, bool wants_frame_notifications) =|
+    view_disable_external_frames(u64 view_id) =|
+    view_draw_external_frame(u64 view_id, Compositing::ExternalFrameTarget target) => (bool drawn)
     view_take_frame_snapshot(u64 view_id, u64 request_id) =|
     view_begin_synchronized_resize(u64 view_id, u64 token) =|
     view_await_synchronized_resize_frame(u64 view_id, u64 token, Gfx::IntSize size) =|

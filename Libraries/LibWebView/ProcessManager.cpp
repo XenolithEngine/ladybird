@@ -172,7 +172,7 @@ void ProcessManager::check_managed_tau_services()
         auto instance = entry.value.managed_tau_instance();
         if (!instance.has_value())
             continue;
-        auto state = IPC::managed_tau_service(process_name_from_type(entry.value.type()), IPC::ManagedTauAction::Inspect);
+        auto state = IPC::managed_tau_service(entry.value.managed_tau_name(), IPC::ManagedTauAction::Inspect);
         if (!state.is_error() && (!state.value().running || state.value().instance != *instance))
             exited.append(entry.key);
     }

@@ -434,6 +434,22 @@ impl CompositorCore {
         };
         let environment = self.environment(context_id, now, &nested_contexts);
         let mut presenting = presenting.borrow_mut();
+        if presenting.external_frame_mode {
+            if let Some(presentation_id) = bound_presentation
+                && display_list.is_some()
+            {
+                presenting.did_submit_prepared_frame(pending_frame.viewport_rect);
+                self.host.post_to_presentation(
+                    presentation_id,
+                    compositor_presentation_client::messages::DidRequestExternalFrame {
+                        context_id,
+                        content_rect: pending_frame.viewport_rect,
+                        device_pixel_ratio: presenting.device_pixel_ratio(),
+                    },
+                );
+            }
+            return;
+        }
         let prepared_frame = presenting.prepare_frame(&environment, pending_frame, display_list.as_ref(), frame_inputs);
         if let Some(presentation_id) = bound_presentation
             && let Some(layers) = presenting.take_description_of_layers_to_publish(now)
@@ -760,7 +776,7 @@ impl CompositorCore {
             return StoreResizeOutcome::Unchanged;
         };
         // A hidden context renders nothing into its stores, so they are fitted to it once it is shown again.
-        if presenting.borrow().stores_are_retired_while_hidden() {
+        if presenting.borrow().external_frame_mode || presenting.borrow().stores_are_retired_while_hidden() {
             return StoreResizeOutcome::Unchanged;
         }
         let bound_presentation = context.borrow().bound_presentation();
@@ -800,7 +816,7 @@ impl CompositorCore {
             (context.bound_presentation(), context.display_list())
         };
         let mut presenting = presenting.borrow_mut();
-        if bound_presentation.is_none() && !presenting.shown_in_remote_layer {
+        if presenting.external_frame_mode || (bound_presentation.is_none() && !presenting.shown_in_remote_layer) {
             return;
         }
         if !presenting.wants_backing_store_for_pending_frame(display_list.as_ref()) {

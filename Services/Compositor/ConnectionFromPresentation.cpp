@@ -5,7 +5,14 @@
  */
 
 #include <Compositor/ConnectionFromPresentation.h>
+#include <AK/ScopeGuard.h>
+#include <LibGfx/Bitmap.h>
+#include <Compositor/PaintingSurface.h>
 #include <LibIPC/Transport.h>
+
+#if defined(AK_OS_TAU)
+#    include <libtau/module.hpp>
+#endif
 
 namespace Compositor {
 
@@ -40,6 +47,58 @@ ErrorOr<OwnPtr<IPC::MessageBuffer>> ConnectionFromPresentation::handle_raw(IPC::
     if (outcome.misbehavior.has_value())
         did_misbehave(outcome.misbehavior->characters());
     return nullptr;
+}
+
+Messages::CompositorPresentationServer::DrawExternalFrameResponse ConnectionFromPresentation::draw_external_frame(Web::CompositorContextId context_id, Compositing::ExternalFrameTarget target)
+{
+#if defined(AK_OS_TAU)
+    auto const& content = target.content;
+    if (!is_bound_to(context_id) || !target.generation || !target.serial
+        || target.extent.is_empty() || content.is_empty() || content.x() < 0 || content.y() < 0
+        || content.x() >= target.extent.width() || content.y() >= target.extent.height()
+        || content.width() > target.extent.width() - content.x()
+        || content.height() > target.extent.height() - content.y()
+        || target.stride < u64(target.extent.width()) * 4 || (target.stride & 3))
+        return false;
+
+    auto slot = target.writer.tau_slot();
+    auto bytes = u64(target.stride) * target.extent.height();
+    constexpr auto unit = u64 { 1 } << TAU_OBJ_REGION_SMALL_BITS;
+    auto units = ceil_div(bytes, unit);
+    tau_cspace_identify_results identity {};
+    constexpr auto rights = TAU_RIGHT_READ | TAU_RIGHT_WRITE | TAU_RIGHT_HOST_MEMORY;
+    if (!slot || units >= TAU_OBJ_REGION_LARGE
+        || tau::sys::cspaceIdentify(tau::module::info().cspace, slot, identity) != TAU_OK
+        || identity.info.type != TAU_OBJ_REGION || identity.info.b || !identity.info.c
+        || identity.info.rights != rights || identity.info.a != units * unit)
+        return false;
+
+    auto* pixels = static_cast<u8*>(tau::module::mapRegion(slot, units));
+    if (!pixels)
+        return false;
+    ScopeGuard unmap = [&] { tau::module::dropRegion(pixels, units); };
+    auto offset = size_t(content.y()) * target.stride + size_t(content.x()) * 4;
+    auto bitmap = Gfx::Bitmap::create_wrapper(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied,
+        content.size(), target.stride, pixels + offset);
+    if (bitmap.is_error())
+        return false;
+
+    auto surface = Gfx::PaintingSurface::wrap_bitmap(*bitmap.value());
+    bool drawn = m_compositor_state->paint_external_frame(context_id, *surface);
+    if (drawn)
+        m_compositor_state->set_external_frame_mode(context_id, true);
+    return drawn;
+#else
+    (void)context_id;
+    (void)target;
+    return false;
+#endif
+}
+
+void ConnectionFromPresentation::disable_external_frames(Web::CompositorContextId context_id)
+{
+    if (is_bound_to(context_id))
+        m_compositor_state->set_external_frame_mode(context_id, false);
 }
 
 void ConnectionFromPresentation::take_frame_snapshot(Web::CompositorContextId context_id, u64 request_id)

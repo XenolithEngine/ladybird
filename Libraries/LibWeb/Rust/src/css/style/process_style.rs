@@ -310,12 +310,20 @@ impl ProcessStyle {
     ) -> Option<std::thread::JoinHandle<()>> {
         let rules = self.user_agent_rules();
         let variant = pipeline::rule_store::UserAgentVariant::of_published_sheet(&rules, source_identity, failing)?;
-        let process = Arc::clone(self);
-        let thread = std::thread::Builder::new()
-            .name("Style UA index".into())
-            .spawn(move || process.rule_indexes.index_ahead(rules.store(), &variant))
-            .expect("the thread indexing the user agent's rules starts");
-        Some(thread)
+        #[cfg(target_os = "tau")]
+        {
+            self.rule_indexes.index_ahead(rules.store(), &variant);
+            None
+        }
+        #[cfg(not(target_os = "tau"))]
+        {
+            let process = Arc::clone(self);
+            let thread = std::thread::Builder::new()
+                .name("Style UA index".into())
+                .spawn(move || process.rule_indexes.index_ahead(rules.store(), &variant))
+                .expect("the thread indexing the user agent's rules starts");
+            Some(thread)
+        }
     }
 
     /// The atoms every engine and document host of the process interns names in.

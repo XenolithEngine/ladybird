@@ -262,6 +262,7 @@ void NavigationNetworkLoader::load_local_file(Web::Fetch::Engine::NetworkLoadReq
         auto local_file = read_local_file();
         event_loop->deferred_invoke([path = move(path), local_file = move(local_file), on_headers_received = move(on_headers_received), on_data_received = move(on_data_received), on_complete = move(on_complete)] mutable {
             if (local_file.is_error()) {
+                dbgln("Local navigation failed: {}", local_file.error());
                 auto error = ByteString::formatted("{}", local_file.error());
                 on_complete(false, {}, error, {});
                 return;

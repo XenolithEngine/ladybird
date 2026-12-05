@@ -79,6 +79,14 @@ void CompositorPresentationClient::did_present_frame_in_remote_layer(Web::Compos
         page->did_present_frame_in_remote_layer(content_rect, damage_rect, device_pixel_ratio);
 }
 
+void CompositorPresentationClient::did_request_external_frame(Web::CompositorContextId context_id, Gfx::IntRect content_rect, double device_pixel_ratio)
+{
+    if (auto* page = page_for_compositor_context_id(context_id)) {
+        if (auto* view = page->view_if_exists())
+            view->request_external_frame(content_rect.size(), device_pixel_ratio);
+    }
+}
+
 void CompositorPresentationClient::take_frame_snapshot(Web::CompositorContextId context_id, FrameSnapshotCallback callback)
 {
     auto request_id = m_next_frame_snapshot_request_id++;

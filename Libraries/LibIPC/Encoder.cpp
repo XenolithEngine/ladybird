@@ -222,7 +222,12 @@ ErrorOr<void> encode(Encoder& encoder, Core::AnonymousBuffer const& buffer)
 
     if (buffer.is_valid()) {
         TRY(encoder.encode(static_cast<u64>(buffer.size())));
+#if defined(AK_OS_TAU)
+        if (buffer.size())
+            TRY(encoder.append_attachment(Attachment::from_tau_slot(TRY(buffer.export_read_only_tau_region()))));
+#else
         TRY(encoder.encode(IPC::File::adopt_handle(TRY(buffer.handle().duplicate()))));
+#endif
     }
 
     return {};

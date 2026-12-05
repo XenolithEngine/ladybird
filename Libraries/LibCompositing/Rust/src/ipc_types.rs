@@ -16,7 +16,11 @@ use crate::display_list::commands::{CanvasId, CompositorContextId, UniqueNodeId}
 use crate::display_list::layers::{LayerPlan, UnvalidatedLayerPlan};
 use crate::display_list::storage::PackedChunkSize;
 use crate::visual_context::VisualContextTree;
-use libipc_rust::wire::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder, File};
+#[cfg(target_os = "tau")]
+use libipc_rust::attachment::{Attachment, TauCapability};
+#[cfg(not(target_os = "tau"))]
+use libipc_rust::wire::File;
+use libipc_rust::wire::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder};
 use std::sync::Arc;
 
 pub type Web_CompositorContextId = CompositorContextId;
@@ -66,11 +70,37 @@ impl Web_InputRoutingDecision {
     }
 }
 
-/// `Core::AnonymousBuffer`: shared memory, which goes as its size and a descriptor of it, or as nothing for a buffer
+#[cfg(target_os = "tau")]
+pub type SharedMemoryHandle = TauCapability;
+
+#[cfg(not(target_os = "tau"))]
+pub type SharedMemoryHandle = File;
+
+/// Takes over the native handle that C++ exported for a shared buffer.
+///
+/// # Safety
+///
+/// The caller transfers an open handle of the current platform's kind.
+#[allow(unsafe_code)]
+pub unsafe fn adopt_shared_memory_handle(raw: i32) -> SharedMemoryHandle {
+    #[cfg(target_os = "tau")]
+    return unsafe { TauCapability::adopt(raw as u32) };
+    #[cfg(all(unix, not(target_os = "tau")))]
+    return File(unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(raw) });
+    #[cfg(windows)]
+    return File(unsafe {
+        libipc_rust::transport_windows::OwnedDescriptor::from_raw(
+            raw,
+            libipc_rust::transport_windows::DescriptorKind::Handle,
+        )
+    });
+}
+
+/// `Core::AnonymousBuffer`: shared memory, which goes as its size and a handle, or as nothing for a buffer
 /// that holds nothing.
 #[derive(Debug)]
 pub struct Core_AnonymousBuffer {
-    pub shared_memory: Option<(u64, File)>,
+    pub shared_memory: Option<(u64, SharedMemoryHandle)>,
 }
 
 impl Encode for Core_AnonymousBuffer {
@@ -78,6 +108,11 @@ impl Encode for Core_AnonymousBuffer {
         encoder.encode(&self.shared_memory.is_some())?;
         if let Some((size, file)) = &self.shared_memory {
             encoder.encode(size)?;
+            #[cfg(target_os = "tau")]
+            encoder.append_attachment(Attachment::Capability(
+                file.try_clone_read_only().map_err(EncodeError::Attachment)?,
+            ));
+            #[cfg(not(target_os = "tau"))]
             encoder.encode(file)?;
         }
         Ok(())
@@ -92,6 +127,11 @@ impl Decode for Core_AnonymousBuffer {
             return Ok(Self { shared_memory: None });
         }
         let size = decoder.decode()?;
+        #[cfg(target_os = "tau")]
+        let Attachment::Capability(file) = decoder.take_attachment()? else {
+            return Err(DecodeError::InvalidValue("expected a Tau Region"));
+        };
+        #[cfg(not(target_os = "tau"))]
         let file = decoder.decode()?;
         Ok(Self {
             shared_memory: Some((size, file)),

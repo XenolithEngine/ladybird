@@ -1490,7 +1490,8 @@ ErrorOr<void> Application::connect_web_content_to_compositor(WebContentClient& w
 
     web_content_client.set_compositor_connection_id({}, response.web_content_connection_id());
     m_compositor_client->async_connect_render_clock(response.web_content_connection_id(), move(render_clock_channel.first));
-    web_content_client.async_connect_to_compositor_process(response.take_handle(), move(render_clock_channel.second));
+    web_content_client.async_connect_to_compositor_process(response.take_handle());
+    web_content_client.async_attach_compositor_render_clock(move(render_clock_channel.second));
     return {};
 }
 
@@ -1693,6 +1694,20 @@ void Application::commit_synchronized_resize(u64 remote_layer_id, u64 token)
     m_compositor_client->async_commit_synchronized_resize(remote_layer_id, token);
 }
 
+void Application::disable_external_frames(Web::CompositorContextId context_id)
+{
+    if (can_send_compositor_process_ipc(m_compositor_presentation_client))
+        m_compositor_presentation_client->async_disable_external_frames(context_id);
+}
+
+bool Application::draw_external_frame(Web::CompositorContextId context_id, Compositing::ExternalFrameTarget target)
+{
+    if (!can_send_compositor_process_ipc(m_compositor_presentation_client))
+        return false;
+    auto response = m_compositor_presentation_client->try_draw_external_frame(context_id, move(target));
+    return !response.is_error() && response.value();
+}
+
 void Application::take_frame_snapshot(Web::CompositorContextId context_id, Function<void(Optional<Gfx::ShareableBitmap>)> callback)
 {
     if (!m_compositor_presentation_client) {
@@ -1819,6 +1834,10 @@ ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_fram
 
 void Application::launch_spare_web_content_process()
 {
+#if defined(AK_OS_TAU)
+    // Keep the managed WebContent slots available for navigation handovers.
+    return;
+#endif
     // Spare WebContent processes inherit the active WebDriver endpoint, but they are not part of the
     // session and can race browser shutdown while bootstrapping.
     if (browser_options().webdriver_browser_endpoint.has_value())

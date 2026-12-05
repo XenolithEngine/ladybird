@@ -33,7 +33,9 @@ enum Label : u32 {
 
 constexpr size_t page_size = 4096;
 constexpr size_t maximum_payload = 1024 * 1024;
-constexpr size_t maximum_attachments = TAU_RECV_SLOTS - 1;
+constexpr size_t maximum_attachments = TAU_RECV_SLOTS;
+constexpr u32 full_inline_base = 0x100;
+constexpr size_t full_inline_capacity = (TAU_MSG_WORDS - (maximum_attachments + 1) / 2) * sizeof(u64);
 
 size_t allocation_size(size_t size)
 {
@@ -66,7 +68,15 @@ extern "C" int ipc_tau_send(u32 endpoint, ReadonlyBytes bytes, ReadonlySpan<u32>
     auto frame = Attachment {};
     size_t slot_count = 0;
     auto inline_capacity = (TAU_MSG_WORDS - 1 - (attachments.size() + 1) / 2) * sizeof(u64);
-    if (bytes.size() <= inline_capacity) {
+    // When every receive slot holds an attachment, the label carries the byte count.
+    if (attachments.size() == maximum_attachments) {
+        if (bytes.size() > full_inline_capacity)
+            return EMSGSIZE;
+        message.label = full_inline_base + bytes.size();
+        message.length = ceil_div(bytes.size(), sizeof(u64));
+        message.w[0] = 0;
+        memcpy(message.w, bytes.data(), bytes.size());
+    } else if (bytes.size() <= inline_capacity) {
         memcpy(message.w + 1, bytes.data(), bytes.size());
         message.length += ceil_div(bytes.size(), sizeof(u64));
     } else {
@@ -253,10 +263,13 @@ ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, 
     }
 
     auto deliver = [&]() -> bool {
+        auto full_inline = message.label > full_inline_base && message.label <= full_inline_base + full_inline_capacity;
+        auto prefix_words = full_inline ? 0u : 1u;
         if (message.caps > TAU_RECV_SLOTS || message.length > TAU_MSG_WORDS
-            || message.length < 1 + (message.caps + 1) / 2)
+            || message.length < prefix_words + (message.caps + 1) / 2
+            || (full_inline && message.caps != maximum_attachments))
             return false;
-        auto size = message.w[0];
+        auto size = full_inline ? message.label - full_inline_base : message.w[0];
         if (!size || size > maximum_payload)
             return false;
         Attachment frame;
@@ -265,7 +278,7 @@ ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, 
             if (mapping)
                 tau::module::unmapFree(mapping);
         };
-        auto const* bytes = reinterpret_cast<u8 const*>(message.w + 1);
+        auto const* bytes = reinterpret_cast<u8 const*>(message.w + prefix_words);
         size_t first_attachment = 0;
         if (message.label == OutOfLine) {
             if (!message.caps || message.length != 1 + (message.caps + 1) / 2)
@@ -284,7 +297,8 @@ ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, 
                 return false;
             bytes = static_cast<u8 const*>(mapping);
             first_attachment = 1;
-        } else if (message.label != Inline || message.length != 1 + ceil_div(size, sizeof(u64)) + (message.caps + 1) / 2) {
+        } else if ((!full_inline && message.label != Inline)
+            || message.length != prefix_words + ceil_div(size, sizeof(u64)) + (message.caps + 1) / 2) {
             return false;
         }
 

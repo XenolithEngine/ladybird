@@ -6,7 +6,6 @@
  */
 
 #pragma once
-
 #include <AK/ByteBuffer.h>
 #include <AK/Forward.h>
 #include <AK/Function.h>
@@ -24,6 +23,7 @@
 #include <AK/Utf16String.h>
 #include <AK/Weakable.h>
 #include <LibAudio/Audibility.h>
+#include <LibCompositing/ExternalFrameTarget.h>
 #include <LibCompositing/UIOverlays.h>
 #include <LibCore/AnonymousBuffer.h>
 #include <LibCore/Forward.h>
@@ -287,6 +287,9 @@ public:
     // than in backing stores the view receives.
     void set_hosts_remote_layer(bool);
     // What the view shows, from the Compositor, scaled down to fit within the size given.
+    void disable_external_frames();
+    void request_external_frame(Gfx::IntSize size, double scale) { did_request_external_frame(size, scale); }
+    bool draw_external_frame(Compositing::ExternalFrameTarget);
     void take_frame_snapshot(Function<void(Optional<Gfx::ShareableBitmap>)>);
     void update_ui_overlays();
     void set_compositor_layer_hidden(u64 layer_id, bool hidden);
@@ -910,6 +913,7 @@ protected:
     // The view's remote layer was made, or made again. The ID is 0 when there is none, and frames arrive in backing
     // stores instead.
     virtual void did_create_remote_layer(Compositing::RemoteLayerHostHandle) { }
+    virtual void did_request_external_frame(Gfx::IntSize, double) { }
     virtual void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio) { (void)device_pixel_ratio; }
     virtual void did_hold_synchronized_resize_frame(u64 token) { (void)token; }
     virtual void did_commit_synchronized_resize(u64 token) { (void)token; }

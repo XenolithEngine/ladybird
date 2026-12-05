@@ -537,6 +537,22 @@ impl CompositorCore {
         self.finish_entry(now);
     }
 
+    pub fn set_external_frame_mode(&self, context_id: CompositorContextId, enabled: bool, now: MonotonicTime) {
+        let _entered = self.enter();
+        let Some(presenting) = self.presenting_of(context_id) else {
+            return;
+        };
+        if presenting.borrow().external_frame_mode == enabled {
+            return;
+        }
+        presenting.borrow_mut().external_frame_mode = enabled;
+        if !enabled {
+            self.invalidate_and_resize_backing_stores(context_id, now);
+            self.present_current_frame(context_id, now);
+        }
+        self.finish_entry(now);
+    }
+
     pub fn set_presents_from_cpu_memory(
         &self,
         context_id: CompositorContextId,

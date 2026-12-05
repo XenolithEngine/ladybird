@@ -384,7 +384,12 @@ ErrorOr<NonnullRefPtr<Gfx::Typeface const>> decode(Decoder& decoder)
         auto file_path = TRY(decoder.decode<String>());
         auto ttc_index = TRY(decoder.decode<u32>());
 
-        auto typeface = TRY(Gfx::Typeface::try_load_from_mapped_file(TRY(Core::MappedFile::map(file_path)), ttc_index));
+#if defined(AK_OS_TAU)
+        auto mapped_file = TRY(Core::MappedFile::snapshot_resource(file_path));
+#else
+        auto mapped_file = TRY(Core::MappedFile::map(file_path));
+#endif
+        auto typeface = TRY(Gfx::Typeface::try_load_from_mapped_file(move(mapped_file), ttc_index));
         typeface->set_file_path(move(file_path));
         return typeface;
     }

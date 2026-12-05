@@ -104,6 +104,18 @@ impl TauCapability {
         Self(slot)
     }
 
+    pub fn try_clone_read_only(&self) -> std::io::Result<Self> {
+        unsafe extern "C" {
+            fn ipc_tau_copy_read_only_slot(slot: u32) -> u32;
+        }
+        // SAFETY: The borrowed capability remains open for the call.
+        let slot = unsafe { ipc_tau_copy_read_only_slot(self.slot()) };
+        if slot == 0 {
+            return Err(std::io::ErrorKind::OutOfMemory.into());
+        }
+        Ok(Self(slot))
+    }
+
     pub fn slot(&self) -> u32 {
         self.0
     }

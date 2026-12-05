@@ -74,6 +74,8 @@ ErrorOr<AnonymousBuffer> AnonymousBuffer::create_with_size(size_t size)
             return Error::from_string_literal("Tau anonymous Region size is out of bounds");
         i32 status = TAU_OK;
         auto slot = tau::root::regionAlloc(units, status);
+        if (!slot)
+            return Error::from_string_literal("Tau root refused anonymous Region allocation");
         return adopt_tau_region(slot, size);
     }
     return create_from_handle({}, 0);

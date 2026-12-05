@@ -953,5 +953,9 @@ if (HAS_FONTCONFIG)
 endif()
 
 generate_js_bindings(LibWeb)
+if (CMAKE_SYSTEM_NAME STREQUAL "Tau")
+    # Keep the generated prototype dispatch within the guest's main-thread stack.
+    set_property(SOURCE Bindings/IntrinsicDefinitions.cpp APPEND PROPERTY COMPILE_OPTIONS -O1)
+endif()
 # The bindings crate includes the Rust bindings that generating the bindings writes.
 add_dependencies(libweb_bindings_rust-build generate_bindings)

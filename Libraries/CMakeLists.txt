@@ -46,7 +46,9 @@ if (ENABLE_GUI_TARGETS)
     add_subdirectory(LibWeb)
     add_subdirectory(LibWakeLock)
     add_subdirectory(LibWebView)
-    add_subdirectory(LibGamepad)
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "Tau")
+        add_subdirectory(LibGamepad)
+    endif()
 endif()
 
 # FIXME: Increase support for building targets on Windows

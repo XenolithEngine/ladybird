@@ -121,7 +121,7 @@ if (ENABLE_FUZZERS)
 endif()
 
 # No utilities or tests in these configs
-if (NOT (ENABLE_FUZZERS OR ENABLE_COMPILER_EXPLORER_BUILD OR ANDROID OR IOS))
+if (NOT (ENABLE_FUZZERS OR ENABLE_COMPILER_EXPLORER_BUILD OR ANDROID OR IOS OR CMAKE_SYSTEM_NAME STREQUAL "Tau"))
     add_subdirectory(Utilities)
 
     include(CTest)
@@ -132,7 +132,9 @@ endif()
 
 if (ENABLE_GUI_TARGETS)
     add_subdirectory(Services)
-    add_subdirectory(UI)
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "Tau")
+        add_subdirectory(UI)
+    endif()
 
     include(check_skia_confinement)
     set(processes_without_skia ${ladybird_helper_processes} ladybird WebDriver)

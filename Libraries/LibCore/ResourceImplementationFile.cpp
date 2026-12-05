@@ -32,7 +32,11 @@ ErrorOr<NonnullRefPtr<Resource>> ResourceImplementationFile::load_from_resource_
     if (S_ISDIR(st.st_mode))
         return make_directory_resource(move(path), st.st_mtime);
 
+#if defined(AK_OS_TAU)
+    return make_resource(path, TRY(MappedFile::snapshot_resource(full_path)), st.st_mtime);
+#else
     return make_resource(path, TRY(MappedFile::map(full_path)), st.st_mtime);
+#endif
 }
 
 Vector<String> ResourceImplementationFile::child_names_for_resource_scheme(Resource const& resource)

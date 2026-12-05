@@ -11,6 +11,9 @@
 #include <LibCore/MappedFile.h>
 #include <LibCore/System.h>
 #include <sys/mman.h>
+#if defined(AK_OS_TAU)
+#    include <unistd.h>
+#endif
 
 namespace Core {
 
@@ -20,6 +23,39 @@ ErrorOr<NonnullOwnPtr<MappedFile>> MappedFile::map(StringView path, Mode mode)
     auto fd = TRY(Core::System::open(path, file_mode | O_CLOEXEC, 0));
     return map_from_fd_and_close(fd, path, mode);
 }
+
+#if defined(AK_OS_TAU)
+ErrorOr<NonnullOwnPtr<MappedFile>> MappedFile::snapshot_resource(StringView path)
+{
+    auto fd = TRY(System::open(path, O_RDONLY | O_CLOEXEC, 0));
+    ScopeGuard close = [fd] { (void)System::close(fd); };
+    auto stat = TRY(System::fstat(fd));
+    if (!S_ISREG(stat.st_mode) || stat.st_size < 0 || !AK::is_within_range<size_t>(stat.st_size))
+        return Error::from_errno(EINVAL);
+    auto size = static_cast<size_t>(stat.st_size);
+    if (!size)
+        return adopt_own(*new MappedFile(nullptr, 0, nullptr, 0, Mode::ReadOnly));
+
+    auto* mapping = TRY(System::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0, 0, path));
+    ArmedScopeGuard unmap = [mapping, size] { (void)System::munmap(mapping, size); };
+    auto* data = static_cast<u8*>(mapping);
+    for (size_t offset = 0; offset < size;) {
+        auto count = ::pread(fd, data + offset, min(size - offset, 1024uz * 1024), static_cast<off_t>(offset));
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
+            return Error::from_syscall("pread"sv, errno);
+        }
+        if (!count)
+            return Error::from_errno(EIO);
+        offset += static_cast<size_t>(count);
+    }
+    if (::mprotect(mapping, size, PROT_READ) < 0)
+        return Error::from_syscall("mprotect"sv, errno);
+    unmap.disarm();
+    return adopt_own(*new MappedFile(mapping, size, mapping, size, Mode::ReadOnly));
+}
+#endif
 
 ErrorOr<NonnullOwnPtr<MappedFile>> MappedFile::map_from_file(NonnullOwnPtr<Core::File> stream, StringView path)
 {

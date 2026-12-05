@@ -16,6 +16,7 @@
 #include <LibCore/Platform/TaskRole.h>
 #include <LibCore/Platform/ThreadQoS.h>
 #include <LibCore/Process.h>
+#include <LibCore/Resource.h>
 #include <LibCore/ResourceImplementationFile.h>
 #include <LibCore/StatsLog.h>
 #include <LibCore/System.h>
@@ -24,6 +25,30 @@
 #include <LibIPC/SingleServer.h>
 #include <LibMain/Main.h>
 #include <LibPlatformFeatures/ProcessFeatures.h>
+
+#if defined(AK_OS_TAU)
+#    include <AK/LexicalPath.h>
+#    include <libtau/module.hpp>
+
+static ErrorOr<StringView> tau_resource_root()
+{
+    constexpr auto version = "ladybird-compositor-v1\n"sv;
+    auto const& info = tau::module::info();
+    if (info.version < 5 || !info.data_count)
+        return Error::from_string_literal("Compositor resource configuration is missing");
+    auto const& data = info.data[0];
+    if (!data.va || data.size > 4096)
+        return Error::from_string_literal("Invalid Compositor resource configuration");
+    StringView config { reinterpret_cast<char const*>(data.va), static_cast<size_t>(data.size) };
+    if (!config.starts_with(version) || !config.ends_with('\n') || config.length() <= version.length())
+        return Error::from_string_literal("Invalid Compositor resource configuration");
+    auto root = config.substring_view(version.length(), config.length() - version.length() - 1);
+    if (!LexicalPath::is_absolute_path(root) || root == "/"sv || root.contains('\0') || root.contains('\n')
+        || LexicalPath::canonicalized_path(root.to_byte_string()) != root)
+        return Error::from_string_literal("Invalid Compositor resource root");
+    return root;
+}
+#endif
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
@@ -63,8 +88,13 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-gpu"sv));
 
-    if (resource_root.is_empty())
+    if (resource_root.is_empty()) {
+#if defined(AK_OS_TAU)
+        resource_root = TRY(tau_resource_root());
+#else
         return Error::from_string_literal("--resource-root is required");
+#endif
+    }
 
     PlatformFeatures::ProcessFeatures::initialize_for_current_process(TRY(PlatformFeatures::ProcessFeatures::from_string(PlatformFeatures::FeatureProcess::Compositor, platform_features)));
     auto const& features = PlatformFeatures::ProcessFeatures::the();
@@ -104,6 +134,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         Compositor::use_test_font_rendering();
 
     Core::ResourceImplementation::install(make<Core::ResourceImplementationFile>(TRY(String::from_utf8(resource_root))));
+#if defined(AK_OS_TAU)
+    auto default_font = TRY(Core::Resource::load_from_uri("resource://fonts/SerenitySans-Regular.ttf"sv));
+    if (!default_font->is_file() || default_font->data().is_empty())
+        return Error::from_string_literal("Compositor bundled font is empty");
+    dbgln("Compositor loaded its bundled font from {} ({} bytes)", resource_root, default_font->data().size());
+#endif
     if (force_fontconfig)
         Compositor::set_font_rasterizer(Compositor::FontRasterizer::FreeType);
 

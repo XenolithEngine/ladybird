@@ -99,6 +99,25 @@ extern "C" void ipc_tau_send_close(u32 endpoint)
     (void)round_trip(endpoint, message);
 }
 
+ErrorOr<NonnullOwnPtr<Transport>> Transport::open_managed_tau(StringView peer_name)
+{
+    tau_root_managed_peer_args args {};
+    if (peer_name.is_empty() || peer_name.length() >= sizeof(args.name) || peer_name.contains('\0'))
+        return Error::from_errno(EINVAL);
+    memcpy(args.name, peer_name.characters_without_null_termination(), peer_name.length());
+    auto const& info = tau::module::info();
+    if (!info.provides_count)
+        return Error::from_string_literal("A managed Tau transport requires a receive endpoint");
+    i32 status = 0;
+    u64 peer_badge = 0;
+    auto endpoint = tau::root::managedPeer(args.name, peer_badge, status);
+    if (!endpoint)
+        return Error::from_string_literal("Tau root refused the managed startup channel");
+    auto transport = TRY(adopt_tau(Attachment::from_tau_slot(endpoint)));
+    transport->m_tau_peer_badge = peer_badge;
+    return transport;
+}
+
 ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, u32 reply_slot)
 {
     tau::ipc::Msg message;
@@ -114,6 +133,10 @@ ErrorOr<Transport::ShouldShutdown> Transport::receive_tau(u32 receive_endpoint, 
     auto reply = [&](Label label) {
         return tau::ipc::reply(reply_slot, { .label = label });
     };
+    if (m_tau_peer_badge.has_value() && received.badge != *m_tau_peer_badge) {
+        (void)reply(Rejected);
+        return ShouldShutdown::No;
+    }
     if (message.label == Close && !message.length && !message.caps) {
         tau_peer_closed();
         (void)reply(Accepted);

@@ -72,6 +72,7 @@ public:
 #if defined(AK_OS_TAU)
     // Takes the peer endpoint. One service thread dispatches the receive endpoint until EOF.
     static ErrorOr<NonnullOwnPtr<Transport>> adopt_tau(Attachment peer_endpoint);
+    static ErrorOr<NonnullOwnPtr<Transport>> open_managed_tau(StringView peer_name);
     void tau_peer_closed();
 #endif
 
@@ -135,6 +136,9 @@ private:
     Core::Handle m_read_hook_pipe;
     RefPtr<Core::Notifier> m_read_hook_notifier;
     Function<void()> m_on_read_hook;
+#if defined(AK_OS_TAU)
+    Optional<u64> m_tau_peer_badge;
+#endif
 };
 
 }

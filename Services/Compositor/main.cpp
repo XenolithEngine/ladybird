@@ -29,10 +29,17 @@
 #if defined(AK_OS_TAU)
 #    include <AK/LexicalPath.h>
 #    include <libtau/module.hpp>
+#    include <thread>
 
-static ErrorOr<StringView> tau_resource_root()
+struct TauStartupConfig {
+    StringView resource_root;
+    StringView managed_peer;
+};
+
+static ErrorOr<TauStartupConfig> tau_startup_config()
 {
-    constexpr auto version = "ladybird-compositor-v1\n"sv;
+    constexpr auto resource_header = "ladybird-compositor-v1\n"sv;
+    constexpr auto managed_header = "ladybird-compositor-v2\n"sv;
     auto const& info = tau::module::info();
     if (info.version < 5 || !info.data_count)
         return Error::from_string_literal("Compositor resource configuration is missing");
@@ -40,13 +47,24 @@ static ErrorOr<StringView> tau_resource_root()
     if (!data.va || data.size > 4096)
         return Error::from_string_literal("Invalid Compositor resource configuration");
     StringView config { reinterpret_cast<char const*>(data.va), static_cast<size_t>(data.size) };
-    if (!config.starts_with(version) || !config.ends_with('\n') || config.length() <= version.length())
+    auto header = config.starts_with(managed_header) ? managed_header : resource_header;
+    if (!config.starts_with(header) || !config.ends_with('\n') || config.length() <= header.length())
         return Error::from_string_literal("Invalid Compositor resource configuration");
-    auto root = config.substring_view(version.length(), config.length() - version.length() - 1);
+    auto root = config.substring_view(header.length(), config.length() - header.length() - 1);
+    StringView peer;
+    if (header == managed_header) {
+        auto separator = root.find('\n');
+        if (!separator.has_value())
+            return Error::from_string_literal("Missing Compositor managed peer");
+        peer = root.substring_view(*separator + 1);
+        if (peer.is_empty() || peer.contains('\n'))
+            return Error::from_string_literal("Invalid Compositor managed peer");
+        root = root.substring_view(0, *separator);
+    }
     if (!LexicalPath::is_absolute_path(root) || root == "/"sv || root.contains('\0') || root.contains('\n')
         || LexicalPath::canonicalized_path(root.to_byte_string()) != root)
         return Error::from_string_literal("Invalid Compositor resource root");
-    return root;
+    return TauStartupConfig { root, peer };
 }
 #endif
 
@@ -88,9 +106,14 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-gpu"sv));
 
+#if defined(AK_OS_TAU)
+    StringView managed_peer;
+#endif
     if (resource_root.is_empty()) {
 #if defined(AK_OS_TAU)
-        resource_root = TRY(tau_resource_root());
+        auto config = TRY(tau_startup_config());
+        resource_root = config.resource_root;
+        managed_peer = config.managed_peer;
 #else
         return Error::from_string_literal("--resource-root is required");
 #endif
@@ -178,8 +201,26 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     }
 #endif
 
-    auto client = TRY(IPC::take_over_accepted_client_from_system_server<Compositor::ConnectionFromClient>(
-        mach_server_name, move(skia_backend_context), enable_test_mode));
+    auto transport = TRY(
+#if defined(AK_OS_TAU)
+        !managed_peer.is_empty() ? IPC::Transport::open_managed_tau(managed_peer) :
+#endif
+                                 IPC::take_over_startup_transport(mach_server_name));
+    auto client = IPC::new_client_connection<Compositor::ConnectionFromClient>(
+        move(transport), move(skia_backend_context), enable_test_mode);
+#if defined(AK_OS_TAU)
+    if (!managed_peer.is_empty()) {
+        // The receiver and connection live until the module exits.
+        std::thread([&transport = client->transport()] {
+            auto const& info = tau::module::info();
+            for (;;) {
+                auto received = transport.receive_tau(info.provides[0], info.reply);
+                if (received.is_error() || received.value() == IPC::Transport::ShouldShutdown::Yes)
+                    return;
+            }
+        }).detach();
+    }
+#endif
     client->async_gpu_device_reported(move(gpu_device_identity), gpu_render_node);
 
     if (stats_log)
@@ -188,5 +229,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
                 values.set("gpu.skia_resource_cache_bytes"sv, context->resource_cache_bytes());
         });
 
-    return event_loop.exec();
+    auto status = event_loop.exec();
+#if defined(AK_OS_TAU)
+    if (!managed_peer.is_empty())
+        Core::Process::terminate_immediately(status);
+#endif
+    return status;
 }

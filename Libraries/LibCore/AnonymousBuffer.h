@@ -22,6 +22,10 @@ public:
     static ErrorOr<NonnullRefPtr<AnonymousBufferImpl>> create(size_t);
     static ErrorOr<NonnullRefPtr<AnonymousBufferImpl>> create(Handle, size_t);
     ~AnonymousBufferImpl();
+#if defined(AK_OS_TAU)
+    static ErrorOr<NonnullRefPtr<AnonymousBufferImpl>> adopt_tau_region(u32, size_t);
+    u32 tau_region() const { return m_tau_region; }
+#endif
 
     Handle const& handle() const { return m_handle; }
 #if defined(AK_OS_WINDOWS)
@@ -39,6 +43,10 @@ private:
     Handle m_handle;
     size_t m_size { 0 };
     void* m_data { nullptr };
+#if defined(AK_OS_TAU)
+    u32 m_tau_region { 0 };
+    u32 m_tau_units { 0 };
+#endif
 };
 
 class CORE_API AnonymousBuffer {
@@ -46,6 +54,12 @@ public:
     static ErrorOr<AnonymousBuffer> create_with_size(size_t);
     static ErrorOr<AnonymousBuffer> create_from_handle(Handle, size_t);
     static ErrorOr<AnonymousBuffer> create_from_anon_fd(int fd, size_t);
+
+#if defined(AK_OS_TAU)
+    // Consumes the received slot, including on error.
+    static ErrorOr<AnonymousBuffer> adopt_tau_region(u32, size_t);
+    ErrorOr<u32> export_read_only_tau_region() const;
+#endif
 
     AnonymousBuffer() = default;
 

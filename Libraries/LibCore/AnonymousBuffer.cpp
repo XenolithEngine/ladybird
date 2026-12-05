@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/ScopeGuard.h>
 #include <AK/Try.h>
 #include <LibCore/AnonymousBuffer.h>
 #include <LibCore/System.h>
@@ -16,12 +17,70 @@
 #    include <mach/mach_vm.h>
 #endif
 
+#if defined(AK_OS_TAU)
+#    include <libtau/caps.hpp>
+#    include <libtau/module.hpp>
+#    include <libtau/root.hpp>
+#endif
+
 namespace Core {
+
+#if defined(AK_OS_TAU)
+static constexpr size_t tau_region_unit = size_t { 1 } << TAU_OBJ_REGION_SMALL_BITS;
+
+ErrorOr<NonnullRefPtr<AnonymousBufferImpl>> AnonymousBufferImpl::adopt_tau_region(u32 slot, size_t size)
+{
+    ScopeGuard release_slot = [&] { tau::caps::drop(slot); };
+    auto units = size / tau_region_unit + (size % tau_region_unit != 0);
+    tau_cspace_identify_results identity {};
+    if (!slot || !units || units >= TAU_OBJ_REGION_LARGE
+        || tau::sys::cspaceIdentify(tau::module::info().cspace, slot, identity) != TAU_OK
+        || identity.info.type != TAU_OBJ_REGION || identity.info.b || identity.info.c
+        || !(identity.info.rights & TAU_RIGHT_READ)
+        || identity.info.a / tau_region_unit != units)
+        return Error::from_string_literal("Invalid Tau anonymous Region");
+    auto impl = TRY(adopt_nonnull_ref_or_enomem(new (nothrow) AnonymousBufferImpl({}, size, nullptr)));
+    auto* data = tau::module::mapRegion(slot, units, (identity.info.rights & TAU_RIGHT_WRITE) ? 1 : 0);
+    if (!data)
+        return Error::from_string_literal("Could not map Tau anonymous Region");
+    impl->m_data = data;
+    impl->m_tau_region = exchange(slot, 0u);
+    impl->m_tau_units = units;
+    return impl;
+}
+
+ErrorOr<AnonymousBuffer> AnonymousBuffer::adopt_tau_region(u32 slot, size_t size)
+{
+    return AnonymousBuffer(TRY(AnonymousBufferImpl::adopt_tau_region(slot, size)));
+}
+
+ErrorOr<u32> AnonymousBuffer::export_read_only_tau_region() const
+{
+    if (!m_impl || !m_impl->tau_region())
+        return Error::from_string_literal("No Tau Region to share");
+    auto reader = tau::caps::copyOf(m_impl->tau_region(), TAU_RIGHT_READ);
+    if (!reader)
+        return Error::from_string_literal("Could not derive a read-only Tau Region");
+    return reader;
+}
+#endif
 
 ErrorOr<AnonymousBuffer> AnonymousBuffer::create_with_size(size_t size)
 {
+#if defined(AK_OS_TAU)
+    if (size) {
+        auto units = size / tau_region_unit + (size % tau_region_unit != 0);
+        if (units >= TAU_OBJ_REGION_LARGE)
+            return Error::from_string_literal("Tau anonymous Region size is out of bounds");
+        i32 status = TAU_OK;
+        auto slot = tau::root::regionAlloc(units, status);
+        return adopt_tau_region(slot, size);
+    }
+    return create_from_handle({}, 0);
+#else
     auto fd = TRY(Core::System::anon_create(size, O_CLOEXEC, Core::System::AllowSealing::Yes));
     return create_from_anon_fd(fd, size);
+#endif
 }
 
 ErrorOr<AnonymousBuffer> AnonymousBuffer::create_from_handle(Handle handle, size_t size)
@@ -49,6 +108,9 @@ ErrorOr<AnonymousBuffer> AnonymousBuffer::snapshot(size_t offset, size_t size) c
         return Error::from_string_literal("Anonymous buffer snapshot range is out of bounds");
 
     bool is_size_sealed = false;
+#if defined(AK_OS_TAU)
+    is_size_sealed = m_impl->tau_region() != 0;
+#endif
 
 #if defined(F_ADD_SEALS) && defined(F_GET_SEALS) && defined(F_SEAL_GROW) && defined(F_SEAL_SHRINK) && defined(F_SEAL_SEAL)
     static constexpr auto REQUIRED_SEALS = F_SEAL_GROW | F_SEAL_SHRINK;
@@ -119,7 +181,15 @@ ErrorOr<void> AnonymousBuffer::validate_backing_size() const
         TRY(Core::System::fcntl(fd(), F_ADD_SEALS, F_SEAL_SHRINK));
 #endif
 
+#if defined(AK_OS_TAU)
+    if (m_impl->tau_region() || !size())
+        return {};
+    struct stat file_status {};
+    if (::fstat(fd(), &file_status) < 0)
+        return Error::from_errno(errno);
+#else
     auto file_status = TRY(Core::System::fstat(fd()));
+#endif
     if (file_status.st_size < 0 || static_cast<u64>(file_status.st_size) < size())
         return Error::from_string_literal("Anonymous buffer is smaller than its claimed size");
     return {};
@@ -129,6 +199,10 @@ void AnonymousBuffer::populate_for_reading() const
 {
     if (!is_valid() || size() == 0)
         return;
+#if defined(AK_OS_TAU)
+    if (m_impl->tau_region())
+        return;
+#endif
     auto* data = const_cast<void*>(m_impl->data());
 #if defined(AK_OS_LINUX) && defined(MADV_POPULATE_READ)
     // Kernels before 5.14 refuse this advice.
@@ -157,6 +231,13 @@ ErrorOr<NonnullRefPtr<AnonymousBufferImpl>> AnonymousBufferImpl::create(Handle h
 
 AnonymousBufferImpl::~AnonymousBufferImpl()
 {
+#if defined(AK_OS_TAU)
+    if (m_tau_region) {
+        tau::module::dropRegion(m_data, m_tau_units);
+        tau::caps::drop(m_tau_region);
+        return;
+    }
+#endif
     if (m_handle.is_valid()) {
         auto rc = close(m_handle.release());
         VERIFY(rc == 0);

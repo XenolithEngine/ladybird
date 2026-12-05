@@ -80,12 +80,19 @@ ErrorOr<int> accept4(int sockfd, sockaddr* address, socklen_t* address_length, i
 }
 #endif
 
+#if defined(AK_OS_TAU)
+ErrorOr<void> sigaction(int, struct sigaction const*, struct sigaction*)
+{
+    return Error::from_errno(ENOTSUP);
+}
+#else
 ErrorOr<void> sigaction(int signal, struct sigaction const* action, struct sigaction* old_action)
 {
     if (::sigaction(signal, action, old_action) < 0)
         return Error::from_syscall("sigaction"sv, errno);
     return {};
 }
+#endif
 
 #if defined(AK_OS_SOLARIS)
 ErrorOr<SIG_TYP> signal(int signal, SIG_TYP handler)
@@ -438,6 +445,17 @@ ErrorOr<void> fchmod(int fd, mode_t mode)
     return {};
 }
 
+#if defined(AK_OS_TAU)
+ErrorOr<void> fchown(int, uid_t, gid_t)
+{
+    return Error::from_errno(ENOTSUP);
+}
+
+ErrorOr<void> chown(StringView, uid_t, gid_t)
+{
+    return Error::from_errno(ENOTSUP);
+}
+#else
 ErrorOr<void> fchown(int fd, uid_t uid, gid_t gid)
 {
     if (::fchown(fd, uid, gid) < 0)
@@ -455,6 +473,7 @@ ErrorOr<void> chown(StringView pathname, uid_t uid, gid_t gid)
         return Error::from_syscall("lchown"sv, errno);
     return {};
 }
+#endif
 
 #if !defined(AK_OS_TAU)
 static ALWAYS_INLINE ErrorOr<pid_t> posix_spawn_wrapper(StringView path, posix_spawn_file_actions_t const* file_actions, posix_spawnattr_t const* attr, char* const arguments[], char* const envp[], StringView function_name, decltype(::posix_spawn) spawn_function)
@@ -611,8 +630,14 @@ ErrorOr<SocketHandle> socket(int domain, int type, int protocol)
 
 ErrorOr<void> set_socket_blocking(int socket, bool enabled)
 {
+#if defined(AK_OS_TAU)
+    auto flags = TRY(fcntl(socket, F_GETFL));
+    TRY(fcntl(socket, F_SETFL, enabled ? flags & ~O_NONBLOCK : flags | O_NONBLOCK));
+    return {};
+#else
     int value = enabled ? 0 : 1;
     return ioctl(socket, FIONBIO, &value);
+#endif
 }
 
 ErrorOr<void> bind(int sockfd, struct sockaddr const* address, socklen_t address_length)
@@ -842,6 +867,9 @@ ErrorOr<ByteString> current_executable_path()
     if (sizeof(info.name) > sizeof(path))
         return Error::from_errno(ENAMETOOLONG);
     strlcpy(path, info.name, sizeof(path) - 1);
+#elif defined(AK_OS_TAU)
+    // A Tau module is identified by its signed package record.
+    return Error::from_errno(ENOTSUP);
 #else
 #    warning "Not sure how to get current_executable_path on this platform!"
     // GetModuleFileName on Windows, unsure about OpenBSD.

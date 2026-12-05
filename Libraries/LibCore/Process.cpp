@@ -21,9 +21,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <spawn.h>
+#if !defined(AK_OS_TAU)
+#    include <spawn.h>
+#    include <sys/wait.h>
+#endif
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #if defined(AK_OS_SERENITY)
@@ -51,6 +53,7 @@ extern "C" {
 
 namespace Core {
 
+#if !defined(AK_OS_TAU)
 struct ArgvList {
     ByteString m_path;
     Vector<char const*, 10> m_argv;
@@ -132,6 +135,7 @@ static char** environment_pointer(Vector<char const*>& environment)
         return Environment::raw_environ();
     return const_cast<char**>(environment.data());
 }
+#endif
 
 Process::Process(Process&& other)
     : m_pid(exchange(other.m_pid, 0))
@@ -451,6 +455,13 @@ static ErrorOr<pid_t> fork_and_exec(ProcessSpawnOptions const& options, Readonly
 }
 #endif
 
+#if defined(AK_OS_TAU)
+ErrorOr<Process> Process::spawn(ProcessSpawnOptions const&)
+{
+    // Root starts signed modules through the package's service controller.
+    return Error::from_errno(ENOTSUP);
+}
+#else
 ErrorOr<Process> Process::spawn(ProcessSpawnOptions const& options)
 {
     ArgvList argv_list(options.executable, options.arguments.size());
@@ -463,14 +474,14 @@ ErrorOr<Process> Process::spawn(ProcessSpawnOptions const& options)
     auto environment = environment_for_child(options, inherited_handles_entry);
     auto file_actions = file_actions_for(options);
 
-#if defined(AK_OS_LINUX)
+#    if defined(AK_OS_LINUX)
     // NB: posix_spawn() cannot ask for the parent death signal, and it cannot close the descriptors that nobody declared.
     return Process { TRY(fork_and_exec(options, file_actions, argv_list.get(), environment_pointer(environment))) };
-#endif
+#    endif
 
-#define CHECK(invocation)                  \
-    if (int returned_errno = (invocation)) \
-        return Error::from_errno(returned_errno);
+#    define CHECK(invocation)                  \
+        if (int returned_errno = (invocation)) \
+            return Error::from_errno(returned_errno);
 
     posix_spawn_file_actions_t spawn_actions;
     CHECK(posix_spawn_file_actions_init(&spawn_actions));
@@ -494,7 +505,7 @@ ErrorOr<Process> Process::spawn(ProcessSpawnOptions const& options)
         CHECK(posix_spawnattr_setsigmask(&spawn_attributes, &signal_mask));
     }
 
-#if defined(AK_OS_MACOS)
+#    if defined(AK_OS_MACOS)
     // A descriptor that is not close-on-exec at the moment of the spawn would otherwise reach the child, including one
     // that another thread has just received or duplicated. Only pass the standard streams and the descriptors that the
     // file actions name.
@@ -506,7 +517,7 @@ ErrorOr<Process> Process::spawn(ProcessSpawnOptions const& options)
         if (fcntl(fd, F_GETFD) != -1)
             CHECK(posix_spawn_file_actions_addinherit_np(&spawn_actions, fd));
     }
-#endif
+#    endif
 
     // Spawned programs get SIGPIPE's default action, even if we ignore it.
     sigset_t default_signals;
@@ -533,20 +544,20 @@ ErrorOr<Process> Process::spawn(ProcessSpawnOptions const& options)
                 return {};
             },
             [&](FileAction::DupFd const& action) -> ErrorOr<void> {
-#if defined(AK_OS_MACOS)
+#    if defined(AK_OS_MACOS)
                 // NB: macOS does not clear close-on-exec for a descriptor duplicated onto itself, so it is inherited
                 //     instead.
                 if (action.write_fd == action.fd) {
                     CHECK(posix_spawn_file_actions_addinherit_np(&spawn_actions, action.fd));
                     return {};
                 }
-#endif
+#    endif
                 CHECK(posix_spawn_file_actions_adddup2(&spawn_actions, action.write_fd, action.fd));
                 return {};
             }));
     }
 
-#undef CHECK
+#    undef CHECK
 
     pid_t pid;
     if (options.search_for_executable_in_path) {
@@ -556,6 +567,7 @@ ErrorOr<Process> Process::spawn(ProcessSpawnOptions const& options)
     }
     return Process { pid };
 }
+#endif
 
 ErrorOr<Process> Process::spawn(StringView path, ReadonlySpan<ByteString> arguments)
 {
@@ -606,6 +618,11 @@ ErrorOr<String> Process::get_name()
 #elif defined(AK_OS_BSD_GENERIC) || defined(AK_OS_HAIKU)
     auto const* progname = getprogname();
     return String::from_utf8(StringView { progname, strlen(progname) });
+#elif defined(AK_OS_TAU)
+    char name[256];
+    if (gethostname(name, sizeof(name)) < 0)
+        return Error::from_syscall("gethostname"sv, errno);
+    return String::from_utf8(StringView { name, strlen(name) });
 #else
     // FIXME: Implement Process::get_name() for other platforms.
     return "???"_string;
@@ -728,6 +745,9 @@ ErrorOr<void> Process::terminate(TerminationMode mode) const
 
 ErrorOr<int> Process::wait_for_termination() const
 {
+#if defined(AK_OS_TAU)
+    return Error::from_errno(ENOTSUP);
+#else
     VERIFY(m_pid > 0);
 
     int exit_code = -1;
@@ -747,6 +767,7 @@ ErrorOr<int> Process::wait_for_termination() const
     }
 
     return exit_code;
+#endif
 }
 
 }

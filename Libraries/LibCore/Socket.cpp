@@ -232,8 +232,7 @@ ErrorOr<bool> PosixSocketHelper::can_read_without_blocking(int timeout) const
 
 ErrorOr<void> PosixSocketHelper::set_blocking(bool enabled)
 {
-    int value = enabled ? 0 : 1;
-    return System::ioctl(m_socket.fd(), FIONBIO, &value);
+    return System::set_socket_blocking(m_socket.fd(), enabled);
 }
 
 ErrorOr<void> PosixSocketHelper::set_close_on_exec(bool enabled)
@@ -298,9 +297,13 @@ ErrorOr<size_t> PosixSocketHelper::pending_bytes() const
         return Error::from_errno(ENOTCONN);
     }
 
+#if defined(AK_OS_TAU)
+    return Error::from_errno(ENOTSUP);
+#else
     int value;
     TRY(System::ioctl(m_socket.fd(), FIONREAD, &value));
     return static_cast<size_t>(value);
+#endif
 }
 
 ErrorOr<NonnullOwnPtr<UDPSocket>> UDPSocket::connect(ByteString const& host, u16 port, Optional<AK::Duration> timeout)

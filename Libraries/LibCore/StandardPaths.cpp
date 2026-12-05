@@ -17,7 +17,7 @@
 #include <LibCore/System.h>
 #include <stdlib.h>
 
-#if !defined(AK_OS_WINDOWS)
+#if !defined(AK_OS_WINDOWS) && !defined(AK_OS_TAU)
 #    include <pwd.h>
 #    include <unistd.h>
 #endif
@@ -100,16 +100,20 @@ static Optional<ByteString> user_directory_from_user_dirs_file(StringView name)
 ByteString StandardPaths::home_directory()
 {
 #if defined(AK_OS_WINDOWS)
-    ByteString path = getenv("USERPROFILE");
+    return LexicalPath::canonicalized_path(getenv("USERPROFILE"));
 #else
     if (auto* home_env = getenv("HOME"))
         return LexicalPath::canonicalized_path(home_env);
 
+#    if defined(AK_OS_TAU)
+    return "/"sv;
+#    else
     auto* pwd = getpwuid(getuid());
     ByteString path = pwd ? pwd->pw_dir : "/";
     endpwent();
-#endif
     return LexicalPath::canonicalized_path(path);
+#    endif
+#endif
 }
 
 ByteString StandardPaths::desktop_directory()

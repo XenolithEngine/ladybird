@@ -13,9 +13,8 @@
 //
 // Code that uses FFmpeg's declarations goes in FFMPEG_ABI_NAMESPACE.
 
-#ifdef LADYBIRD_SYSTEM_FFMPEG_NAMESPACE
-
-// FFmpeg's headers include these, which must not be declared again inside the namespace.
+// SDK and FFmpeg headers can introduce declarations with different linkage and namespaces.
+#if defined(LADYBIRD_SYSTEM_FFMPEG_NAMESPACE) || defined(__TAU__)
 #    include <errno.h>
 #    include <inttypes.h>
 #    include <limits.h>
@@ -26,6 +25,9 @@
 #    include <stdio.h>
 #    include <stdlib.h>
 #    include <string.h>
+#endif
+
+#ifdef LADYBIRD_SYSTEM_FFMPEG_NAMESPACE
 #    ifdef USE_VULKAN_DMABUF_IMAGES
 #        include <vulkan/vulkan.h>
 #    endif

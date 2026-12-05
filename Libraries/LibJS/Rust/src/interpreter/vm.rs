@@ -2099,6 +2099,7 @@ impl Vm {
             .timeout_jobs
     }
 
+    #[cfg(not(target_os = "tau"))]
     pub(crate) fn is_running_promise_jobs(&self) -> bool {
         self.running_promise_jobs.get()
     }

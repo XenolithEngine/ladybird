@@ -154,6 +154,7 @@ impl AsyncWaitAgent {
 }
 
 impl Vm {
+    #[cfg(not(target_os = "tau"))]
     pub(crate) fn enqueue_timeout_job(&self, callback: Gc<HeapFunction>, delay: Duration) {
         let now = Instant::now();
         self.timeout_jobs().borrow_mut(self).push(TimeoutJob {

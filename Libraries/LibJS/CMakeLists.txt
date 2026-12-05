@@ -92,8 +92,11 @@ set(SOURCES
     SourceTextModule.cpp
     SyntaxHighlighter.cpp
     SyntheticModule.cpp
-    ToolEntryPoints.cpp
 )
+
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Tau")
+    list(APPEND SOURCES ToolEntryPoints.cpp)
+endif()
 
 # What every target that includes LibJS's headers needs: the clang plugin that checks the code, LibUnicode, so that
 # ICU's data is in every process that runs JavaScript, and the generated headers of the embedding ABI, which the public

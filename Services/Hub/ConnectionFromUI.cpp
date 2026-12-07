@@ -8,6 +8,7 @@
 #include <AK/Array.h>
 #include <Hub/Application.h>
 #include <Hub/ConnectionFromUI.h>
+#include <LibGfx/SystemTheme.h>
 #include <Hub/Proxies.h>
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
@@ -651,6 +652,12 @@ Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()
 
 Messages::HubServer::CreateViewResponse ConnectionFromUI::create_view(Hub::NewViewRequest request)
 {
+#if defined(AK_OS_TAU)
+    if (!request.system_theme.is_valid()) {
+        auto theme_file = request.websites_prefer_dark ? "/res/themes/Dark.ini"sv : "/res/themes/Default.ini"sv;
+        request.system_theme = MUST(Gfx::load_system_theme(theme_file.to_byte_string()));
+    }
+#endif
     auto& view = Application::the().create_view({
         .is_private = request.is_private,
         .device_pixel_ratio = request.device_pixel_ratio,

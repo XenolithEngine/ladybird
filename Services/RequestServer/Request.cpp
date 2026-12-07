@@ -28,6 +28,9 @@
 #include <RequestServer/Resolver.h>
 #include <RequestServer/ResourceSubstitutionMap.h>
 #include <string.h>
+#if defined(AK_OS_TAU)
+#    include <unistd.h>
+#endif
 
 namespace RequestServer {
 
@@ -846,6 +849,9 @@ void Request::handle_fetch_complete(int result_code)
 
     m_curl_result_code = result_code;
 
+#if defined(AK_OS_TAU)
+    transition_to_state(State::Complete);
+#else
     if (m_response_buffer.is_eof()) {
         transition_to_state(State::Complete);
         return;
@@ -854,6 +860,7 @@ void Request::handle_fetch_complete(int result_code)
     // The client hasn't taken the whole response yet, and it may never do so. Requests waiting on the cache entry
     // shouldn't have to wait for it.
     close_disk_cache_entry(result_code == CURLE_OK ? DiskCacheEntryOutcome::Complete : DiskCacheEntryOutcome::Incomplete);
+#endif
 }
 
 void Request::reset_for_retry()
@@ -1162,6 +1169,7 @@ void Request::handle_read_cache_state()
         keep_response_body_prefix(prefix.value());
     }
 
+#if !defined(AK_OS_TAU)
     if (m_cache_entry_reader->body_size() < static_cast<u64>(PAGE_SIZE)) {
         if (inform_client_request_started().is_error())
             return;
@@ -1183,6 +1191,7 @@ void Request::handle_read_cache_state()
         return;
     }
 
+#endif
     auto body_file = m_cache_entry_reader->take_body_file();
     if (body_file.is_error()) {
         m_network_error = Requests::NetworkError::CacheReadFailed;
@@ -1191,15 +1200,23 @@ void Request::handle_read_cache_state()
     }
 
     auto file = body_file.release_value();
+#if defined(AK_OS_TAU)
+    if (auto result = read_tau_cache_body(file.handle.native(), file.offset, file.size); result.is_error()) {
+        m_network_error = Requests::NetworkError::CacheReadFailed;
+        transition_to_state(State::Error);
+        return;
+    }
+#else
     m_transferred_body_file.emplace();
     m_transferred_body_file->handle = move(file.handle);
     m_transferred_body_file->offset = file.offset;
     m_transferred_body_file->size = file.size;
+#endif
 
     m_bytes_transferred_to_client = file.size;
     m_curl_result_code = CURLE_OK;
 
-    if (send_transferred_body_file_to_client().is_error()) {
+    if (file.size && send_transferred_body_file_to_client().is_error()) {
         m_network_error = Requests::NetworkError::CacheReadFailed;
         transition_to_state(State::Error);
         return;
@@ -1722,6 +1739,15 @@ void Request::handle_complete_state()
         auto timing_info = acquire_timing_info();
         transfer_headers_to_client_if_needed();
 
+#if defined(AK_OS_TAU)
+        if (auto result = finish_tau_body(); result.is_error()) {
+            warnln("RequestServer: Could not publish Tau response body: {}", result.error());
+            m_network_error = Requests::NetworkError::Unknown;
+            transition_to_state(State::Error);
+            return;
+        }
+#endif
+
         m_response_body_state = ResponseBodyState::Ended;
         finish_response_body_prefix_reads();
 
@@ -2232,7 +2258,11 @@ ErrorOr<void> Request::transfer_to_client(ConnectionFromClient& client, u64 requ
     if (m_sent_response_headers_to_client)
         send_headers_to_client();
 
-    if (m_transferred_body_file.has_value())
+    if (m_transferred_body_file.has_value()
+#if defined(AK_OS_TAU)
+        || m_tau_response_body.has_value()
+#endif
+    )
         TRY(send_transferred_body_file_to_client());
 
     if (was_complete) {
@@ -2270,8 +2300,55 @@ ErrorOr<void> Request::transfer_to_client(ConnectionFromClient& client, u64 requ
     return {};
 }
 
+#if defined(AK_OS_TAU)
+static constexpr size_t maximum_tau_response_body_size = 8 * MiB;
+
+ErrorOr<void> Request::read_tau_cache_body(int fd, u64 offset, u64 size)
+{
+    if (!size)
+        return {};
+    if (size > maximum_tau_response_body_size)
+        return Error::from_errno(EFBIG);
+    auto buffer = TRY(Core::AnonymousBuffer::create_with_size(size));
+    size_t done = 0;
+    while (done < size) {
+        Bytes bytes { buffer.data<u8>() + done, size - done };
+        auto amount = ::pread(fd, bytes.data(), bytes.size(), offset + done);
+        if (amount < 0)
+            return Error::from_errno(errno);
+        if (!amount)
+            return Error::from_errno(EIO);
+        done += amount;
+    }
+    m_tau_response_body = move(buffer);
+    return {};
+}
+
+ErrorOr<void> Request::finish_tau_body()
+{
+    auto size = m_response_buffer.used_buffer_size();
+    if (!size)
+        return {};
+    auto buffer = TRY(Core::AnonymousBuffer::create_with_size(size));
+    TRY(m_response_buffer.read_until_filled({ buffer.data<u8>(), buffer.size() }));
+    m_tau_response_body = move(buffer);
+    TRY(send_transferred_body_file_to_client());
+    m_bytes_transferred_to_client = size;
+    return {};
+}
+#endif
+
 ErrorOr<void> Request::send_transferred_body_file_to_client()
 {
+#if defined(AK_OS_TAU)
+    if (m_tau_response_body.has_value()) {
+        auto const& buffer = *m_tau_response_body;
+        auto region = IPC::Attachment::from_tau_slot(TRY(buffer.export_read_only_tau_region()));
+        auto file = TRY(IPC::File::adopt_read_only_tau_region(move(region), buffer.size()));
+        m_client->async_request_body_file_available(m_request_id, move(file), 0, buffer.size());
+        return {};
+    }
+#endif
     VERIFY(m_transferred_body_file.has_value());
     auto handle = TRY(m_transferred_body_file->handle.duplicate());
     m_client->async_request_body_file_available(m_request_id, IPC::File::adopt_handle(move(handle)), m_transferred_body_file->offset, m_transferred_body_file->size);
@@ -2282,9 +2359,10 @@ ErrorOr<void> Request::inform_client_request_started()
 {
     if (m_type == RequestType::BackgroundRevalidation)
         return {};
-    if (m_client_request_pipe.has_value())
+    if (m_informed_client_request_started)
         return {};
 
+#if !defined(AK_OS_TAU)
     auto request_pipe = RequestPipe::create();
     if (request_pipe.is_error()) {
         dbgln("Request::handle_read_from_cache_state: Failed to create pipe: {}", request_pipe.error());
@@ -2297,6 +2375,7 @@ ErrorOr<void> Request::inform_client_request_started()
         transition_to_state(State::Error);
         return result.release_error();
     }
+#endif
     m_informed_client_request_started = true;
 
     return {};
@@ -2411,10 +2490,12 @@ void Request::close_disk_cache_entry(DiskCacheEntryOutcome outcome)
 
     if (outcome == DiskCacheEntryOutcome::Incomplete) {
         m_cache_entry_writer->remove_incomplete_entry();
+#if !defined(AK_OS_TAU)
     } else if (delivers_response_to_client() && !m_export.has_value() && m_cache_entry_writer->body_size() >= static_cast<u64>(PAGE_SIZE)) {
         // The client may still be reading the response through its pipe, which this file doesn't replace.
         if (auto body_file = m_cache_entry_writer->flush_and_take_body_file(m_request_headers); !body_file.is_error())
             m_client->async_request_cached_body_file_available(m_request_id, IPC::File::adopt_handle(move(body_file.value().handle)), body_file.value().offset, body_file.value().size);
+#endif
     } else {
         (void)m_cache_entry_writer->flush(m_request_headers);
     }
@@ -2424,6 +2505,11 @@ void Request::close_disk_cache_entry(DiskCacheEntryOutcome outcome)
 
 ErrorOr<void> Request::write_queued_bytes_without_blocking()
 {
+#if defined(AK_OS_TAU)
+    // Bound the memory retained while a response is being assembled for Region delivery.
+    if (m_response_buffer.used_buffer_size() > maximum_tau_response_body_size)
+        return Error::from_errno(EFBIG);
+#else
     if (!m_client_writer_notifier) {
         m_client_writer_notifier = Core::Notifier::construct(m_client_request_pipe->writer(), Core::NotificationType::Write);
         m_client_writer_notifier->set_enabled(false);
@@ -2487,7 +2573,7 @@ ErrorOr<void> Request::write_queued_bytes_without_blocking()
     m_client_writer_notifier->set_enabled(false);
     if (m_curl_result_code.has_value())
         transition_to_state(State::Complete);
-
+#endif
     return {};
 }
 

@@ -216,9 +216,21 @@ void Request::attach_read_stream()
     m_internal_stream_data->read_stream = move(read_stream);
 }
 
-void Request::set_request_body_file(Badge<Requests::RequestClient>, Core::Handle file, u64 offset, u64 size)
+void Request::set_request_body_file(Badge<Requests::RequestClient>, IPC::File file, u64 offset, u64 size)
 {
-    auto payload = map_body_file(move(file), offset, size);
+    auto payload = [&]() -> Optional<Core::ImmutableBytes> {
+#if defined(AK_OS_TAU)
+        if (auto region_size = file.tau_region_size()) {
+            if (offset > region_size || size > region_size - offset)
+                return {};
+            auto buffer = Core::AnonymousBuffer::adopt_tau_region(file.take_tau_region().release_tau_slot(), region_size);
+            if (buffer.is_error())
+                return {};
+            return Core::ImmutableBytes::adopt_anonymous_buffer(buffer.release_value()).slice(offset, size);
+        }
+#endif
+        return map_body_file(file.take_handle(), offset, size);
+    }();
     if (!payload.has_value()) {
         if (m_internal_stream_data)
             m_body_delivery_error = NetworkError::CacheReadFailed;

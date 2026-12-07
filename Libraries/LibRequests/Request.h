@@ -16,6 +16,7 @@
 #include <AK/WeakPtr.h>
 #include <LibCore/ImmutableBytes.h>
 #include <LibCore/Notifier.h>
+#include <LibIPC/File.h>
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/CacheState.h>
 #include <LibRequests/NetworkError.h>
@@ -144,7 +145,7 @@ public:
     void did_transfer(Badge<RequestClient>);
 
     void set_request_fd(Badge<RequestClient>, int fd);
-    void set_request_body_file(Badge<RequestClient>, Core::Handle, u64 offset, u64 size);
+    void set_request_body_file(Badge<RequestClient>, IPC::File, u64 offset, u64 size);
     void set_request_cached_body_file(Badge<RequestClient>, Core::Handle, u64 offset, u64 size);
 
 private:

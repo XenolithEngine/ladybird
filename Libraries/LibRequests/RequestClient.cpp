@@ -224,7 +224,7 @@ void RequestClient::request_body_file_available(u64 request_id, IPC::File respon
         return;
     }
 
-    request.value()->set_request_body_file({}, response_file.take_handle(), offset, size);
+    request.value()->set_request_body_file({}, move(response_file), offset, size);
 }
 
 void RequestClient::request_cached_body_file_available(u64 request_id, IPC::File response_file, u64 offset, u64 size)

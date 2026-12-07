@@ -267,6 +267,10 @@ private:
     void start_aia_fetch_and_retry();
     ErrorOr<void> send_request_pipe_to_client();
     ErrorOr<void> send_transferred_body_file_to_client();
+#if defined(AK_OS_TAU)
+    ErrorOr<void> read_tau_cache_body(int fd, u64 offset, u64 size);
+    ErrorOr<void> finish_tau_body();
+#endif
     void transfer_headers_to_client_if_needed();
 
     // The cookies and HSTS policy of a network response are stored by the UI process before the client learns about the
@@ -388,6 +392,9 @@ private:
     Optional<MonotonicTime> m_started_waiting_for_cache_at;
     Optional<RequestPipe> m_client_request_pipe;
     Optional<TransferredBodyFile> m_transferred_body_file;
+#if defined(AK_OS_TAU)
+    Optional<Core::AnonymousBuffer> m_tau_response_body;
+#endif
     size_t m_bytes_transferred_to_client { 0 };
 
     Optional<Requests::NetworkError> m_network_error;

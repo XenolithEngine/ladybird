@@ -66,14 +66,16 @@ Messages::CompositorPresentationServer::DrawExternalFrameResponse ConnectionFrom
     constexpr auto unit = u64 { 1 } << TAU_OBJ_REGION_SMALL_BITS;
     auto units = ceil_div(bytes, unit);
     tau_cspace_identify_results identity {};
-    constexpr auto rights = TAU_RIGHT_READ | TAU_RIGHT_WRITE | TAU_RIGHT_HOST_MEMORY;
+    constexpr auto writable = TAU_RIGHT_READ | TAU_RIGHT_WRITE;
     if (!slot || units >= TAU_OBJ_REGION_LARGE
         || tau::sys::cspaceIdentify(tau::module::info().cspace, slot, identity) != TAU_OK
         || identity.info.type != TAU_OBJ_REGION || identity.info.b || !identity.info.c
-        || identity.info.rights != rights || identity.info.a != units * unit)
+        || (identity.info.rights & ~TAU_RIGHT_HOST_MEMORY) != writable || identity.info.a != units * unit)
         return false;
 
-    auto* pixels = static_cast<u8*>(tau::module::mapRegion(slot, units));
+    // DMA RAM has an uncached CPU mapping. Host apertures permit write-back.
+    auto const attributes = identity.info.rights & TAU_RIGHT_HOST_MEMORY ? 1u : 0x11u;
+    auto* pixels = static_cast<u8*>(tau::module::mapRegion(slot, units, attributes));
     if (!pixels)
         return false;
     ScopeGuard unmap = [&] { tau::module::dropRegion(pixels, units); };
